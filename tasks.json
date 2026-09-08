@@ -1,0 +1,44 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "DB: set up (migrate + create gt_app)",
+      "detail": "Reads ADMIN_DATABASE_URL from your shell. Prints the DATABASE_URL to paste into .env",
+      "type": "shell",
+      "command": "npm run db:setup",
+      "problemMatcher": []
+    },
+    {
+      "label": "DB: reset and rebuild",
+      "detail": "Drops everything and rebuilds from the four SQL files. Destroys all sales.",
+      "type": "shell",
+      "command": "npm run db:reset",
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: database (expect 47 PASS)",
+      "type": "shell",
+      "command": "psql \"$(grep '^DATABASE_URL=' .env | cut -d= -f2-)\" -f sql/99_test.sql",
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: API (expect 20 PASS)",
+      "detail": "Start the server first (F5 or npm run dev)",
+      "type": "shell",
+      "command": "bash test-api.sh",
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: everything",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Test: database (expect 47 PASS)", "Test: API (expect 20 PASS)"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Show LAN address for phone testing",
+      "type": "shell",
+      "command": "node -e \"const n=require('os').networkInterfaces();for(const k in n)for(const i of n[k])if(i.family==='IPv4'&&!i.internal)console.log('  http://'+i.address+':'+(process.env.PORT||3000))\"",
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "name": "gentsthriftke-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "db:setup": "node migrate.mjs",
+    "db:reset": "node migrate.mjs --reset",
+    "db:test": "psql \"$DATABASE_URL\" -f 99_test.sql",
+    "start": "node --env-file=.env server.js",
+    "dev": "node --env-file=.env --watch server.js",
+    "test:api": "pwsh ./test-api.ps1",
+    "import:excel": "node --env-file=.env import-excel.mjs"
+  },
+  "engines": {
+    "node": ">=20.6"
+  },
+  "dependencies": {
+    "fastify": "^4.28.1",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.12.0",
+    "xlsx": "^0.18.5"
+  }
+}

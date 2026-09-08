@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.local
+.env.*.local
+certs/*.pfx
+certs/*.key
+certs/*.crt
+.vscode/
+*.log
+.DS_Store
+.idea/
+dist/
+coverage/
+*.sqlite
+npm-debug.log*

@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#102a22">
+  <title>GentsThriftKe · Shop floor</title>
+  <style>
+    :root {
+      --ink: #17221d; --muted: #67746c; --paper: #f5f2e9; --card: #fffdf8;
+      --line: #e4e1d7; --green: #174b3a; --mint: #dff1e9; --amber: #b46b17;
+      --red: #a33d32; --shadow: 0 16px 50px rgba(23,34,29,.08);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--paper); font: 15px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+    .shell { width: min(1180px, 100%); margin: 0 auto; padding: 18px; }
+    .login { min-height: 100svh; display: grid; place-items: center; padding: 20px; }
+    .login-card { width: min(410px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 28px; padding: 32px; box-shadow: var(--shadow); }
+    .brand { color: var(--green); font-weight: 800; letter-spacing: -.04em; font-size: 28px; }
+    .eyebrow { color: var(--amber); text-transform: uppercase; letter-spacing: .12em; font-size: 11px; font-weight: 800; }
+    h1, h2, h3, p { margin-top: 0; } h1 { letter-spacing: -.04em; font-size: clamp(28px, 6vw, 44px); line-height: 1; margin-bottom: 10px; } h2 { font-size: 22px; letter-spacing: -.03em; }
+    label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 700; margin-top: 14px; }
+    input, select { width: 100%; border: 1px solid var(--line); background: #fff; border-radius: 12px; padding: 12px 13px; color: var(--ink); }
+    input:focus, select:focus { outline: 3px solid #cbe7db; border-color: var(--green); }
+    .btn { border: 0; border-radius: 12px; padding: 12px 15px; font-weight: 800; color: #fff; background: var(--green); }
+    .btn.secondary { color: var(--green); background: var(--mint); } .btn.ghost { color: var(--green); background: transparent; border: 1px solid var(--line); }
+    .btn.danger { background: var(--red); } .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .login .btn { width: 100%; margin-top: 20px; }
+    .pin { letter-spacing: .35em; text-align: center; font-size: 22px; }
+    .error { color: var(--red); min-height: 22px; margin: 12px 0 0; font-weight: 700; }
+    .hidden { display: none !important; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    .topbar .brand { font-size: 22px; } .staff { color: var(--muted); font-size: 13px; }
+    .status { display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; padding: 7px 11px; background: var(--mint); color: var(--green); font-size: 12px; font-weight: 800; }
+    .status.offline { background: #fff0df; color: var(--amber); } .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 18px; }
+    .tab { white-space: nowrap; border: 1px solid var(--line); background: transparent; color: var(--muted); padding: 9px 13px; border-radius: 999px; font-weight: 800; }
+    .tab.active { color: #fff; border-color: var(--green); background: var(--green); }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(300px, .7fr); gap: 18px; align-items: start; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px; box-shadow: 0 8px 26px rgba(23,34,29,.04); }
+    .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+    .toolbar input { max-width: 280px; } .muted { color: var(--muted); }
+    .product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 10px; }
+    .product { text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 14px; padding: 13px; min-height: 120px; color: var(--ink); }
+    .product:hover { border-color: var(--green); transform: translateY(-1px); } .product strong { display: block; margin: 4px 0 9px; }
+    .product .price { color: var(--green); font-weight: 850; } .stock-low { color: var(--amber); } .stock-out { color: var(--red); }
+    .cart-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); padding: 12px 0; }
+    .qty { display: flex; align-items: center; gap: 7px; } .qty button { width: 28px; height: 28px; border: 1px solid var(--line); background: #fff; border-radius: 8px; }
+    .total { display: flex; justify-content: space-between; align-items: baseline; margin: 18px 0 4px; font-size: 20px; font-weight: 850; }
+    .full { width: 100%; } .stack { display: grid; gap: 10px; } .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .notice { position: fixed; right: 16px; bottom: 16px; z-index: 10; width: min(360px, calc(100% - 32px)); background: var(--ink); color: #fff; border-radius: 14px; padding: 13px 15px; box-shadow: var(--shadow); }
+     .modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: rgba(23,34,29,.56); }
+     .modal-card { width: min(430px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 24px; box-shadow: 0 24px 80px rgba(23,34,29,.24); }
+     .modal-card h2 { margin-bottom: 8px; } .modal-card p { color: var(--muted); margin-bottom: 16px; }
+     .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+    .table-wrap { overflow-x: auto; } table { width: 100%; border-collapse: collapse; font-size: 13px; } th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 10px 8px; white-space: nowrap; } th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+    .metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; } .metric { background: var(--mint); border-radius: 14px; padding: 14px; } .metric b { display: block; color: var(--green); font-size: 23px; }
+    .empty { color: var(--muted); text-align: center; padding: 28px 8px; } .section-gap { margin-top: 18px; }
+    @media (max-width: 820px) { .layout { grid-template-columns: 1fr; } .cart-card { order: -1; } .shell { padding: 13px; } .login-card { padding: 24px; } }
+  </style>
+</head>
+<body>
+  <section id="login" class="login">
+    <div class="login-card">
+      <div class="eyebrow">Shop floor</div>
+      <div class="brand">GentsThriftKe</div>
+      <p class="muted">Sign in once. The phone keeps taking sales when the signal disappears.</p>
+      <form id="login-form">
+        <label>Phone number<input id="phone" inputmode="tel" autocomplete="username" placeholder="254700000001" required></label>
+        <label>PIN<input id="pin" class="pin" inputmode="numeric" autocomplete="current-password" maxlength="6" type="password" required></label>
+        <div id="login-error" class="error"></div>
+        <button class="btn" type="submit">Sign in</button>
+      </form>
+    </div>
+  </section>
+
+  <main id="app" class="shell hidden">
+    <header class="topbar">
+      <div><div class="brand">GentsThriftKe</div><div id="staff" class="staff"></div></div>
+      <div class="row"><div id="status" class="status"><span class="dot"></span><span></span></div><button id="edit-profile" class="btn ghost">My Details</button><button id="change-pin" class="btn ghost">Change PIN</button><button id="logout" class="btn ghost">Sign out</button></div>
+    </header>
+    <nav id="tabs" class="tabs"></nav>
+    <section id="view"></section>
+  </main>
+  <div id="notice" class="notice hidden"></div>
+  <div id="prompt-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="prompt-title">
+    <form id="prompt-form" class="modal-card">
+      <div class="eyebrow">GentsThriftKe says…</div>
+      <h2 id="prompt-title">Enter an amount</h2>
+      <p id="prompt-message"></p>
+      <input id="prompt-input" type="number" inputmode="decimal" min="0" step="0.01" autocomplete="off">
+      <div class="modal-actions">
+        <button id="prompt-cancel" class="btn ghost" type="button">Cancel</button>
+        <button class="btn" type="submit">OK</button>
+      </div>
+    </form>
+  </div>
+  <div id="pin-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <form id="pin-form" class="modal-card">
+      <div class="eyebrow">GentsThriftKe says…</div>
+      <h2 id="pin-title">Change your PIN</h2>
+      <label>Current PIN<input id="pin-current" class="pin" inputmode="numeric" maxlength="6" type="password" autocomplete="off" required></label>
+      <label>New PIN (4 to 6 digits)<input id="pin-new" class="pin" inputmode="numeric" maxlength="6" type="password" autocomplete="off" required></label>
+      <div id="pin-error" class="error"></div>
+      <div class="modal-actions">
+        <button id="pin-cancel" class="btn ghost" type="button">Cancel</button>
+        <button class="btn" type="submit">Save</button>
+      </div>
+    </form>
+  </div>
+
+  <script type="module">
+    import { SyncClient, makeUuid, AuthExpiredError } from '/sync.js';
+
+    const $ = (selector) => document.querySelector(selector);
+    const money = (value) => `KES ${Number(value || 0).toLocaleString('en-KE', { maximumFractionDigits: 2 })}`;
+    const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
+    let products = [];
+    let cart = new Map();
+    let currentTab = 'sell';
+    let search = '';
+    let noticeTimer;
+
+    function toast(message) {
+      const box = $('#notice');
+      box.textContent = message;
+      box.classList.remove('hidden');
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => box.classList.add('hidden'), 5000);
+    }
+
+    function askForAmount(message) {
+      return new Promise(resolve => {
+        const modal = $('#prompt-modal');
+        const form = $('#prompt-form');
+        const input = $('#prompt-input');
+        const finish = value => {
+          modal.classList.add('hidden');
+          document.removeEventListener('keydown', onKeyDown);
+          resolve(value);
+        };
+        const onKeyDown = event => {
+          if (event.key === 'Escape') finish(null);
+        };
+        $('#prompt-message').textContent = message;
+        input.value = '';
+        modal.classList.remove('hidden');
+        document.addEventListener('keydown', onKeyDown);
+        setTimeout(() => input.focus(), 0);
+        form.onsubmit = event => {
+          event.preventDefault();
+          finish(input.value.trim());
+        };
+        $('#prompt-cancel').onclick = () => finish(null);
+      });
+    }
+
+    function askForText(message, defaultValue = '') {
+      return new Promise(resolve => {
+        const modal = $('#prompt-modal');
+        const form = $('#prompt-form');
+        const input = $('#prompt-input');
+        const originalType = input.type;
+        input.type = 'text';
+        const finish = value => {
+          modal.classList.add('hidden');
+          input.type = originalType;
+          document.removeEventListener('keydown', onKeyDown);
+          resolve(value);
+        };
+        const onKeyDown = event => {
+          if (event.key === 'Escape') finish(null);
+        };
+        $('#prompt-message').textContent = message;
+        input.value = defaultValue;
+        modal.classList.remove('hidden');
+        document.addEventListener('keydown', onKeyDown);
+        setTimeout(() => input.focus(), 0);
+        form.onsubmit = event => {
+          event.preventDefault();
+          finish(input.value.trim());
+        };
+        $('#prompt-cancel').onclick = () => finish(null);
+      });
+    }
+
+    const sync = new SyncClient({
+      onMessage: toast,
+      onAuthExpired: () => showLogin('Your session expired. Sign in again.'),
+      onState: async state => {
+        const status = $('#status');
+        if (!status) return;
+        status.classList.toggle('offline', !state.online);
+        status.querySelector('span:last-child').textContent = state.online
+          ? `Online · ${state.queued} queued`
+          : `Offline · ${state.queued} queued`;
+        if (state.staff) {
+          $('#staff').textContent = `${state.staff.name} · ${state.staff.role}`;
+          if (!$('#app').classList.contains('hidden')) renderTabs(state.staff.role);
+        }
+      },
+    });
+
+    function showLogin(error = '') {
+      $('#app').classList.add('hidden');
+      $('#login').classList.remove('hidden');
+      $('#login-error').textContent = error;
+      $('#pin').value = '';
+    }
+
+    function showApp() {
+      $('#login').classList.add('hidden');
+      $('#app').classList.remove('hidden');
+      renderTabs(sync.session?.staff?.role);
+      render();
+    }
+
+    function renderTabs(role) {
+      const tabs = [['sell', 'Sell'], ['stock', 'Stock']];
+      if (role === 'owner') tabs.push(['money', 'Money'], ['dashboard', 'Dashboard'], ['team', 'Team']);
+      $('#tabs').innerHTML = tabs.map(([id, label]) =>
+        `<button class="tab ${currentTab === id ? 'active' : ''}" data-tab="${id}">${label}</button>`).join('');
+      $('#tabs').querySelectorAll('[data-tab]').forEach(button => {
+        button.onclick = () => { currentTab = button.dataset.tab; renderTabs(role); render(); };
+      });
+    }
+
+    function visibleProducts() {
+      const needle = search.trim().toLowerCase();
+      return products.filter(product => !needle || `${product.name} ${product.category}`.toLowerCase().includes(needle));
+    }
+
+    function render() {
+      products = sync.getCatalogue ? products : products;
+      if (currentTab === 'sell') renderSell();
+      if (currentTab === 'stock') renderStock();
+      if (currentTab === 'money') renderMoney();
+      if (currentTab === 'dashboard') renderDashboard();
+      if (currentTab === 'team') renderTeam();
+    }
+
+    function renderSell() {
+      const cartItems = [...cart.values()];
+      const total = cartItems.reduce((sum, line) => sum + line.qty * Number(line.sell_price), 0);
+      $('#view').innerHTML = `
+        <div class="layout">
+          <section class="card">
+            <div class="toolbar"><div><div class="eyebrow">Catalogue</div><h2>Pick pieces</h2></div><input id="search" placeholder="Search stock…" value="${escapeHtml(search)}"></div>
+            <div class="product-grid">${visibleProducts().map(product => `
+              <button class="product" data-product="${product.product_id}" ${Number(product.on_hand) <= 0 ? 'disabled' : ''}>
+                <span class="muted">${escapeHtml(product.category)}</span><strong>${escapeHtml(product.name)}</strong>
+                <span class="price">${money(product.sell_price)}</span><br>
+                <small class="${product.stock_status === 'finished' ? 'stock-out' : product.stock_status === 'low' ? 'stock-low' : 'muted'}">${product.on_hand} in stock</small>
+              </button>`).join('') || '<div class="empty">No matching stock.</div>'}</div>
+          </section>
+          <aside class="card cart-card">
+            <div class="eyebrow">Current sale</div><h2>Basket</h2>
+            <div id="cart-lines">${cartItems.map(line => `
+              <div class="cart-row"><div><strong>${escapeHtml(line.name)}</strong><br><small class="muted">${money(line.sell_price)} each</small></div>
+                <div class="qty"><button data-minus="${line.product_id}">−</button><b>${line.qty}</b><button data-plus="${line.product_id}">+</button></div>
+                <b>${money(line.qty * line.sell_price)}</b></div>`).join('') || '<div class="empty">Tap an item to add it.</div>'}</div>
+            <div class="total"><span>Total</span><span>${money(total)}</span></div>
+            <label>Customer (optional)<input id="customer" placeholder="Name"></label>
+            <label>Payment<select id="method"><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="bank">Bank</option></select></label>
+            <button id="complete-sale" class="btn full" ${cartItems.length ? '' : 'disabled'}>Complete sale · ${money(total)}</button>
+          </aside>
+        </div>`;
+      $('#search').oninput = event => { search = event.target.value; renderSell(); };
+      $('#view').querySelectorAll('[data-product]').forEach(button => button.onclick = () => addToCart(button.dataset.product));
+      $('#view').querySelectorAll('[data-plus]').forEach(button => button.onclick = () => changeQty(button.dataset.plus, 1));
+      $('#view').querySelectorAll('[data-minus]').forEach(button => button.onclick = () => changeQty(button.dataset.minus, -1));
+      $('#complete-sale').onclick = completeSale;
+    }
+
+    function addToCart(productId) {
+      const product = products.find(item => item.product_id === productId);
+      if (!product) return;
+      const existing = cart.get(productId);
+      if ((existing?.qty || 0) >= Number(product.on_hand)) return toast('That would exceed the saved stock count.');
+      cart.set(productId, { ...product, qty: (existing?.qty || 0) + 1 });
+      renderSell();
+    }
+
+    function changeQty(productId, delta) {
+      const line = cart.get(productId);
+      if (!line) return;
+      const next = line.qty + delta;
+      if (next <= 0) cart.delete(productId); else if (next <= Number(line.on_hand)) line.qty = next;
+      renderSell();
+    }
+
+    async function completeSale() {
+      const lines = [...cart.values()];
+      if (!lines.length) return;
+      const total = lines.reduce((sum, line) => sum + line.qty * Number(line.sell_price), 0);
+      const method = $('#method').value;
+      const operation = {
+        type: 'sale',
+        lines: lines.map(line => ({ product_id: line.product_id, qty: line.qty, unit_price: Number(line.sell_price) })),
+        payments: [{ client_uuid: makeUuid(), method, amount: total }],
+        customer_name: $('#customer').value.trim() || null,
+        occurred_at: new Date().toISOString(),
+      };
+      await sync.queue(operation);
+      products = products.map(product => {
+        const sold = lines.find(line => line.product_id === product.product_id);
+        return sold ? { ...product, on_hand: Math.max(0, Number(product.on_hand) - sold.qty) } : product;
+      });
+      cart.clear();
+      toast(navigator.onLine ? 'Sale queued and syncing.' : 'Sale saved on this phone. It will sync when you are online.');
+      renderSell();
+    }
+
+    function renderStock() {
+      const role = sync.session?.staff?.role;
+      $('#view').innerHTML = `
+        <section class="card">
+          <div class="toolbar"><div><div class="eyebrow">Stock ledger</div><h2>What is on the shelf</h2></div><button id="close-shift" class="btn secondary">Close shift</button></div>
+          <div class="table-wrap"><table><thead><tr><th>Item</th><th>Category</th><th>On hand</th><th>Status</th>${role === 'owner' ? '<th>Cost</th>' : ''}</tr></thead><tbody>
+          ${products.map(product => `<tr><td><strong>${escapeHtml(product.name)}</strong></td><td>${escapeHtml(product.category)}</td><td>${product.on_hand}</td><td>${escapeHtml(product.stock_status)}</td>${role === 'owner' ? `<td>${money(product.avg_cost)}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+        </section>
+        ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Record stock movement</h2><div class="row">
+          <select id="movement-product">${products.map(p => `<option value="${p.product_id}">${escapeHtml(p.name)}</option>`).join('')}</select>
+          <select id="movement-type"><option value="delivery">Delivery</option><option value="write_off">Write-off</option></select>
+          <input id="movement-qty" type="number" min="1" placeholder="Quantity">
+          <input id="movement-cost" type="number" min="0" placeholder="Unit cost (delivery)">
+          <button id="record-movement" class="btn">Save movement</button></div></section>` : ''}
+        ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Add a new product</h2><div class="row">
+          <input id="new-product-name" placeholder="Name (e.g. Denim Jackets)">
+          <input id="new-product-category" placeholder="Category (e.g. Jackets)">
+          <input id="new-product-price" type="number" min="0" step="0.01" placeholder="Sell price">
+          <input id="new-product-reorder" type="number" min="0" placeholder="Reorder level">
+          <input id="new-product-qty" type="number" min="0" placeholder="Opening quantity (optional)">
+          <input id="new-product-cost" type="number" min="0" step="0.01" placeholder="Unit cost (if adding stock)">
+          <button id="add-product" class="btn">Add product</button></div></section>` : ''}`;
+      $('#close-shift').onclick = closeShift;
+      if (role === 'owner') $('#record-movement').onclick = recordMovement;
+      if (role === 'owner') $('#add-product').onclick = addNewProduct;
+    }
+
+    async function addNewProduct() {
+      const name = $('#new-product-name').value.trim();
+      const price = Number($('#new-product-price').value);
+      if (!name) return toast('Enter a product name.');
+      if (!Number.isFinite(price) || price < 0) return toast('Enter a valid sell price.');
+      const qty = $('#new-product-qty').value.trim();
+      const payload = {
+        name,
+        category: $('#new-product-category').value.trim() || 'Other',
+        sell_price: price,
+        reorder_level: $('#new-product-reorder').value ? Number($('#new-product-reorder').value) : undefined,
+      };
+      if (qty) {
+        const cost = Number($('#new-product-cost').value);
+        if (!Number.isFinite(cost) || cost < 0) return toast('Enter a unit cost for the opening stock.');
+        payload.opening_qty = Number(qty);
+        payload.unit_cost = cost;
+      }
+      try {
+        await sync.addProduct(payload);
+        products = await sync.refreshCatalogue();
+        toast(`${name} added.`);
+        renderStock();
+      } catch (error) { toast(error.message); }
+    }
+
+    async function recordMovement() {
+      const type = $('#movement-type').value;
+      const qty = Number($('#movement-qty').value);
+      if (!qty || qty < 1) return toast('Enter a positive quantity.');
+      const operation = { type, product_id: $('#movement-product').value, qty, note: type === 'write_off' ? 'Recorded from phone' : 'Received from phone' };
+      if (type === 'delivery') operation.unit_cost = Number($('#movement-cost').value);
+      await sync.queue(operation);
+      toast(`${type === 'delivery' ? 'Delivery' : 'Write-off'} queued.`);
+      renderStock();
+    }
+
+    async function closeShift() {
+      const counted = await askForAmount('Counted cash (KES). Expected cash is hidden from attendants.');
+      if (counted === null) return;
+      try { await sync.closeShift(counted); toast('Shift closed.'); }
+      catch (error) { toast(error.message); }
+    }
+
+    async function renderMoney() {
+      $('#view').innerHTML = '<section class="card"><div class="empty">Loading money view…</div></section>';
+      try {
+        const dashboard = await sync.dashboard();
+        const latest = dashboard.months?.[0] || {};
+        $('#view').innerHTML = `<section class="card"><div class="eyebrow">Owner only</div><h2>Money</h2><div class="metric-grid">
+          <div class="metric">Latest sales<b>${money(latest.sales)}</b></div><div class="metric">Collected<b>${money(latest.cash_collected)}</b></div><div class="metric">Gross profit<b>${money(latest.gross_profit)}</b></div><div class="metric">Unpaid bills<b>${money(latest.bills_unpaid)}</b></div></div>
+          <h3>Debtors</h3>${dashboard.debtors?.length ? `<div class="table-wrap"><table><tr><th>Customer</th><th>Total</th><th>Paid</th><th>Balance</th></tr>${dashboard.debtors.map(row => `<tr><td>${escapeHtml(row.customer_name || 'Walk-in')}</td><td>${money(row.total)}</td><td>${money(row.paid)}</td><td>${money(row.balance)}</td></tr>`).join('')}</table></div>` : '<div class="empty">No outstanding debts.</div>'}</section>`;
+      } catch (error) { $('#view').innerHTML = `<section class="card"><div class="error">${escapeHtml(error.message)}</div></section>`; }
+    }
+
+    async function renderDashboard() {
+      $('#view').innerHTML = '<section class="card"><div class="empty">Loading dashboard…</div></section>';
+      try {
+        const dashboard = await sync.dashboard();
+        $('#view').innerHTML = `<section class="card"><div class="eyebrow">Owner only</div><h2>Dashboard</h2><div class="metric-grid"><div class="metric">Stock at cost<b>${money(dashboard.stock?.cost)}</b></div><div class="metric">Stock at retail<b>${money(dashboard.stock?.retail)}</b></div><div class="metric">Capital stuck<b>${money(dashboard.capital_stuck)}</b></div><div class="metric">Unpaid bills<b>${money((dashboard.unpaid_bills || []).reduce((sum, bill) => sum + Number(bill.amount), 0))}</b></div></div>
+          <h3>Slow movers</h3>${dashboard.slow_movers?.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>On hand</th><th>Days cover</th><th>Cost held</th></tr>${dashboard.slow_movers.map(row => `<tr><td>${escapeHtml(row.name)}</td><td>${row.on_hand}</td><td>${row.days_of_cover ?? '∞'}</td><td>${money(row.stock_value_cost)}</td></tr>`).join('')}</table></div>` : '<div class="empty">No slow movers.</div>'}</section>`;
+      } catch (error) { $('#view').innerHTML = `<section class="card"><div class="error">${escapeHtml(error.message)}</div></section>`; }
+    }
+
+    async function renderTeam() {
+      $('#view').innerHTML = '<section class="card"><div class="empty">Loading team…</div></section>';
+      try {
+        const staff = await sync.listStaff();
+        $('#view').innerHTML = `<section class="card"><div class="eyebrow">Owner only</div><h2>Attendants</h2>
+          ${staff.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Phone</th><th>Status</th><th></th></tr></thead><tbody>
+            ${staff.map(person => `<tr><td><strong>${escapeHtml(person.name)}</strong></td><td>${escapeHtml(person.phone)}</td><td>${person.active ? 'Active' : 'Deactivated'}</td>
+              <td><div class="row">
+                <button class="btn ghost" data-edit="${person.id}" data-name="${escapeHtml(person.name)}" data-phone="${escapeHtml(person.phone)}">Edit</button>
+                <button class="btn ghost" data-reset="${person.id}">Reset PIN</button>
+                <button class="btn ${person.active ? 'danger' : 'secondary'}" data-toggle="${person.id}" data-active="${person.active}">${person.active ? 'Deactivate' : 'Reactivate'}</button>
+                <button class="btn danger" data-delete="${person.id}" data-name="${escapeHtml(person.name)}">Delete</button>
+              </div></td></tr>`).join('')}
+          </tbody></table></div>` : '<div class="empty">No attendants yet.</div>'}
+        </section>
+        <section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Add an attendant</h2><div class="row">
+          <input id="new-staff-name" placeholder="Name">
+          <input id="new-staff-phone" inputmode="tel" placeholder="Phone (254700000000)">
+          <input id="new-staff-pin" class="pin" inputmode="numeric" maxlength="6" placeholder="Starting PIN">
+          <button id="add-staff" class="btn">Add attendant</button></div></section>`;
+        $('#view').querySelectorAll('[data-edit]').forEach(button => button.onclick = () => editAttendant(button.dataset.edit, button.dataset.name, button.dataset.phone));
+        $('#view').querySelectorAll('[data-reset]').forEach(button => button.onclick = () => resetAttendantPin(button.dataset.reset));
+        $('#view').querySelectorAll('[data-toggle]').forEach(button => button.onclick = () => toggleAttendant(button.dataset.toggle, button.dataset.active !== 'true'));
+        $('#view').querySelectorAll('[data-delete]').forEach(button => button.onclick = () => deleteAttendant(button.dataset.delete, button.dataset.name));
+        $('#add-staff').onclick = addAttendant;
+      } catch (error) { $('#view').innerHTML = `<section class="card"><div class="error">${escapeHtml(error.message)}</div></section>`; }
+    }
+
+    async function addAttendant() {
+      const name = $('#new-staff-name').value.trim();
+      const phone = $('#new-staff-phone').value.trim();
+      const pin = $('#new-staff-pin').value.trim();
+      if (!name) return toast('Enter a name.');
+      if (!/^\+?[0-9]{9,15}$/.test(phone)) return toast('Enter a valid phone number.');
+      if (!/^[0-9]{4,6}$/.test(pin)) return toast('PIN must be 4 to 6 digits.');
+      try {
+        await sync.createAttendant({ name, phone, pin });
+        toast(`${name} added. Share their phone number and starting PIN with them.`);
+        renderTeam();
+      } catch (error) { toast(error.message); }
+    }
+
+    async function editAttendant(staffId, currentName, currentPhone) {
+      const name = await askForText('Attendant name', currentName);
+      if (name === null) return;
+      if (!name) return toast('Name cannot be blank.');
+      const phone = await askForText('Attendant phone number', currentPhone);
+      if (phone === null) return;
+      if (!/^\+?[0-9]{9,15}$/.test(phone)) return toast('Enter a valid phone number.');
+      try {
+        await sync.updateStaff(staffId, { name, phone });
+        toast('Attendant updated.');
+        renderTeam();
+      } catch (error) { toast(error.message); }
+    }
+
+    async function deleteAttendant(staffId, name) {
+      const confirmed = await askForText(`Type DELETE to remove ${name} permanently. This cannot be undone.`);
+      if (confirmed === null) return;
+      if (confirmed.trim().toUpperCase() !== 'DELETE') return toast('Not deleted — you must type DELETE to confirm.');
+      try {
+        await sync.deleteStaff(staffId);
+        toast(`${name} deleted.`);
+        renderTeam();
+      } catch (error) { toast(error.message); }
+    }
+
+    async function resetAttendantPin(staffId) {
+      const pin = await askForAmount('New PIN for this attendant (4 to 6 digits).');
+      if (pin === null) return;
+      if (!/^[0-9]{4,6}$/.test(pin)) return toast('PIN must be 4 to 6 digits.');
+      try { await sync.resetStaffPin(staffId, pin); toast('PIN reset. Tell the attendant their new PIN.'); }
+      catch (error) { toast(error.message); }
+    }
+
+    async function toggleAttendant(staffId, nextActive) {
+      try { await sync.setStaffActive(staffId, nextActive); toast(nextActive ? 'Attendant reactivated.' : 'Attendant deactivated.'); renderTeam(); }
+      catch (error) { toast(error.message); }
+    }
+
+    async function editOwnProfile() {
+      const staff = sync.session?.staff || {};
+      const name = await askForText('Your name', staff.name || '');
+      if (name === null) return;
+      if (!name) return toast('Name cannot be blank.');
+      const phone = await askForText('Your phone number (used to sign in)', staff.phone || '');
+      if (phone === null) return;
+      if (!/^\+?[0-9]{9,15}$/.test(phone)) return toast('Enter a valid phone number.');
+      const currentPin = await askForText('Enter your current PIN to confirm this change');
+      if (currentPin === null) return;
+      try {
+        await sync.updateOwnProfile({ name, phone, currentPin });
+        $('#staff').textContent = `${name} · ${staff.role}`;
+        toast('Your details were updated. Use the new phone number next time you sign in.');
+      } catch (error) { toast(error.message); }
+    }
+
+    function openChangePinModal() {
+      const modal = $('#pin-modal');
+      const form = $('#pin-form');
+      $('#pin-error').textContent = '';
+      $('#pin-current').value = '';
+      $('#pin-new').value = '';
+      modal.classList.remove('hidden');
+      setTimeout(() => $('#pin-current').focus(), 0);
+      const close = () => modal.classList.add('hidden');
+      $('#pin-cancel').onclick = close;
+      form.onsubmit = async event => {
+        event.preventDefault();
+        $('#pin-error').textContent = '';
+        const current = $('#pin-current').value.trim();
+        const next = $('#pin-new').value.trim();
+        if (!/^[0-9]{4,6}$/.test(next)) { $('#pin-error').textContent = 'New PIN must be 4 to 6 digits.'; return; }
+        try {
+          await sync.changeOwnPin(current, next);
+          close();
+          toast('PIN changed.');
+        } catch (error) { $('#pin-error').textContent = error.message; }
+      };
+    }
+
+    $('#login-form').onsubmit = async event => {
+      event.preventDefault();
+      $('#login-error').textContent = '';
+      try {
+        await sync.login($('#phone').value, $('#pin').value);
+        products = await sync.getCatalogue();
+        showApp();
+        if (!(await sync.hasOpenShift())) {
+          const opening = await askForAmount('Opening float in KES (leave blank for zero). This starts your shift for the day.');
+          if (opening !== null) {
+            try { await sync.openShift(opening || 0); } catch (error) { toast(error.message); }
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof AuthExpiredError)) $('#login-error').textContent = error.message;
+      }
+    };
+    $('#logout').onclick = () => { sync.logout(); showLogin(); };
+    $('#change-pin').onclick = openChangePinModal;
+    $('#edit-profile').onclick = editOwnProfile;
+
+    await sync.init();
+    if (sync.session) {
+      products = await sync.getCatalogue();
+      showApp();
+    } else {
+      showLogin();
+    }
+  </script>
+</body>
+</html>

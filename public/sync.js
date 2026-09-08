@@ -1,0 +1,400 @@
+/* GentsThriftKe phone sync client.
+ *
+ * This deliberately uses the browser's IndexedDB API directly.  The queue is
+ * the source of truth for writes: a sale is durable before the UI says it is
+ * complete, and a bad network response can never make us silently discard it.
+ */
+
+const DB_NAME = 'gents-thrift-ke';
+const DB_VERSION = 1;
+const AUTH_KEY = 'session';
+const CATALOGUE_KEY = 'catalogue';
+
+class AuthExpiredError extends Error {}
+
+function requestResult(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('IndexedDB request failed'));
+  });
+}
+
+function transaction(db, stores, mode, work) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(stores, mode);
+    let value;
+    tx.oncomplete = () => resolve(value);
+    tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    try {
+      value = work(tx);
+    } catch (error) {
+      tx.abort();
+      reject(error);
+    }
+  });
+}
+
+function makeUuid() {
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
+  throw new Error('This browser does not support secure client UUIDs');
+}
+
+function backoffMs(attempts) {
+  return Math.min(60_000, 1_000 * (2 ** Math.min(attempts, 6)));
+}
+
+export class SyncClient {
+  constructor({ onState = () => {}, onMessage = () => {}, onAuthExpired = () => {} } = {}) {
+    this.onState = onState;
+    this.onMessage = onMessage;
+    this.onAuthExpired = onAuthExpired;
+    this.db = null;
+    this.session = null;
+    this.flushing = false;
+    this.interval = null;
+    this.handleOnline = () => {
+      this.emitState();
+      this.flush();
+    };
+    this.handleOffline = () => this.emitState();
+  }
+
+  async init() {
+    this.db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open(DB_NAME, DB_VERSION);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains('auth')) db.createObjectStore('auth', { keyPath: 'key' });
+        if (!db.objectStoreNames.contains('catalogue')) db.createObjectStore('catalogue', { keyPath: 'key' });
+        if (!db.objectStoreNames.contains('outbox')) {
+          const outbox = db.createObjectStore('outbox', { keyPath: 'client_uuid' });
+          outbox.createIndex('created_at', 'created_at', { unique: false });
+          outbox.createIndex('next_attempt_at', 'next_attempt_at', { unique: false });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('Could not open local storage'));
+    });
+
+    this.session = await transaction(this.db, ['auth'], 'readonly', tx =>
+      requestResult(tx.objectStore('auth').get(AUTH_KEY)));
+    window.addEventListener('online', this.handleOnline);
+    window.addEventListener('offline', this.handleOffline);
+    this.interval = window.setInterval(() => this.flush(), 15_000);
+    this.emitState();
+    if (this.session && navigator.onLine) this.flush();
+    return this.session;
+  }
+
+  async close() {
+    window.removeEventListener('online', this.handleOnline);
+    window.removeEventListener('offline', this.handleOffline);
+    if (this.interval) window.clearInterval(this.interval);
+    this.interval = null;
+    this.db?.close();
+    this.db = null;
+  }
+
+  async authRequest(path, options = {}) {
+    const headers = new Headers(options.headers || {});
+    headers.set('content-type', 'application/json');
+    if (this.session?.token) headers.set('authorization', `Bearer ${this.session.token}`);
+
+    let response;
+    try {
+      response = await fetch(path, { ...options, headers });
+    } catch (error) {
+      error.isNetworkError = true;
+      throw error;
+    }
+
+    const text = await response.text();
+    let body = {};
+    try { body = text ? JSON.parse(text) : {}; } catch { body = { error: text }; }
+
+    if (response.status === 401) {
+      await this.logout({ notify: false });
+      this.onAuthExpired();
+      throw new AuthExpiredError(body.error || 'Your session expired, sign in again');
+    }
+    if (!response.ok) {
+      const error = new Error(body.error || `Request failed (${response.status})`);
+      error.status = response.status;
+      error.body = body;
+      throw error;
+    }
+    return body;
+  }
+
+  async login(phone, pin) {
+    const result = await this.authRequest('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: String(phone).trim(), pin: String(pin) }),
+    });
+    this.session = result;
+    await transaction(this.db, ['auth'], 'readwrite', tx => {
+      tx.objectStore('auth').put({ key: AUTH_KEY, ...result });
+    });
+    this.emitState();
+    try {
+      await this.refreshCatalogue();
+    } catch (error) {
+      if (!error.isNetworkError) throw error;
+      this.onMessage('You are offline. Using the last saved catalogue.');
+    }
+    return result;
+  }
+
+  async logout({ notify = true } = {}) {
+    this.session = null;
+    if (this.db) {
+      await transaction(this.db, ['auth'], 'readwrite', tx => {
+        tx.objectStore('auth').delete(AUTH_KEY);
+      });
+    }
+    this.emitState();
+    if (notify) this.onMessage('Signed out.');
+  }
+
+  async cachedCatalogue() {
+    if (!this.db) return null;
+    const entry = await transaction(this.db, ['catalogue'], 'readonly', tx =>
+      requestResult(tx.objectStore('catalogue').get(CATALOGUE_KEY)));
+    return entry?.products || null;
+  }
+
+  async refreshCatalogue() {
+    if (!this.session || !navigator.onLine) return this.cachedCatalogue();
+    const result = await this.authRequest('/catalogue');
+    await transaction(this.db, ['catalogue'], 'readwrite', tx => {
+      tx.objectStore('catalogue').put({ key: CATALOGUE_KEY, products: result.products || [], saved_at: Date.now() });
+    });
+    this.emitState();
+    return result.products || [];
+  }
+
+  async getCatalogue() {
+    return (await this.cachedCatalogue()) || [];
+  }
+
+  async getOutbox() {
+    if (!this.db) return [];
+    const rows = await transaction(this.db, ['outbox'], 'readonly', tx =>
+      requestResult(tx.objectStore('outbox').getAll()));
+    return rows.sort((a, b) => a.created_at - b.created_at);
+  }
+
+  async queue(operation) {
+    if (!this.db) throw new Error('Local storage is not ready');
+    const item = {
+      ...operation,
+      client_uuid: operation.client_uuid || makeUuid(),
+      created_at: Date.now(),
+      attempts: 0,
+      next_attempt_at: 0,
+    };
+    await transaction(this.db, ['outbox'], 'readwrite', tx => {
+      tx.objectStore('outbox').put(item);
+    });
+    this.emitState();
+    this.flush();
+    return item;
+  }
+
+  async queueCount() {
+    if (!this.db) return 0;
+    return transaction(this.db, ['outbox'], 'readonly', tx =>
+      requestResult(tx.objectStore('outbox').count()));
+  }
+
+  async updateQueued(item) {
+    await transaction(this.db, ['outbox'], 'readwrite', tx => {
+      tx.objectStore('outbox').put(item);
+    });
+  }
+
+  async removeQueued(clientUuid) {
+    await transaction(this.db, ['outbox'], 'readwrite', tx => {
+      tx.objectStore('outbox').delete(clientUuid);
+    });
+  }
+
+  async emitState() {
+    this.onState({
+      online: navigator.onLine,
+      queued: await this.queueCount(),
+      staff: this.session?.staff || null,
+    });
+  }
+
+  async flush() {
+    if (this.flushing || !this.session || !navigator.onLine) {
+      this.emitState();
+      return { sent: 0, skipped: true };
+    }
+
+    const now = Date.now();
+    const queued = (await this.getOutbox())
+      .filter(item => (item.next_attempt_at || 0) <= now)
+      .slice(0, 200);
+    if (!queued.length) {
+      this.emitState();
+      return { sent: 0 };
+    }
+
+    this.flushing = true;
+    try {
+      let response;
+      try {
+        response = await this.authRequest('/sync', {
+          method: 'POST',
+          body: JSON.stringify({ operations: queued }),
+        });
+      } catch (error) {
+        if (error instanceof AuthExpiredError) throw error;
+        for (const item of queued) {
+          item.attempts = (item.attempts || 0) + 1;
+          item.next_attempt_at = Date.now() + backoffMs(item.attempts);
+          await this.updateQueued(item);
+        }
+        if (!error.isNetworkError) this.onMessage(error.message);
+        return { sent: 0, retrying: queued.length };
+      }
+
+      const results = new Map((response.results || []).map(result => [result.client_uuid, result]));
+      let sent = 0;
+      for (const item of queued) {
+        const result = results.get(item.client_uuid);
+        if (!result) {
+          item.attempts = (item.attempts || 0) + 1;
+          item.next_attempt_at = Date.now() + backoffMs(item.attempts);
+          await this.updateQueued(item);
+        } else if (result.ok) {
+          await this.removeQueued(item.client_uuid);
+          sent += 1;
+        } else if (result.retryable) {
+          item.attempts = (item.attempts || 0) + 1;
+          item.next_attempt_at = Date.now() + backoffMs(item.attempts);
+          await this.updateQueued(item);
+        } else {
+          await this.removeQueued(item.client_uuid);
+          this.onMessage(result.error || 'The server rejected one queued change.');
+        }
+      }
+
+      // A successful HTTP response is enough to re-read the server catalogue;
+      // the per-operation result above remains the authority for queue removal.
+      try {
+        await this.refreshCatalogue();
+      } catch (error) {
+        if (!(error instanceof AuthExpiredError)) this.onMessage('Saved changes reached the server, but stock refresh is waiting.');
+      }
+      this.emitState();
+      return { sent, rejected: queued.length - sent };
+    } finally {
+      this.flushing = false;
+      this.emitState();
+    }
+  }
+
+  async hasOpenShift() {
+    try {
+      const result = await this.authRequest('/shifts/current');
+      return !!result.open;
+    } catch {
+      return false; // offline or unreachable: don't block login on this check
+    }
+  }
+
+  async openShift(openingFloat) {
+    try {
+      return await this.authRequest('/shifts/open', {
+        method: 'POST',
+        body: JSON.stringify({ opening_float: Number(openingFloat) || 0 }),
+      });
+    } catch (error) {
+      if (error.status === 409) return { alreadyOpen: true };
+      throw error;
+    }
+  }
+
+  async closeShift(countedCash, note = '') {
+    return this.authRequest('/shifts/close', {
+      method: 'POST',
+      body: JSON.stringify({ counted_cash: Number(countedCash), note }),
+    });
+  }
+
+  async dashboard() {
+    return this.authRequest('/dashboard');
+  }
+
+  async changeOwnPin(currentPin, newPin) {
+    return this.authRequest('/auth/change-pin', {
+      method: 'POST',
+      body: JSON.stringify({ current_pin: String(currentPin), new_pin: String(newPin) }),
+    });
+  }
+
+  async updateOwnProfile({ name, phone, currentPin }) {
+    const result = await this.authRequest('/auth/update-profile', {
+      method: 'POST',
+      body: JSON.stringify({ name, phone, current_pin: String(currentPin) }),
+    });
+    if (this.session) {
+      this.session = { ...this.session, staff: { ...this.session.staff, name: result.name, phone: result.phone } };
+      await transaction(this.db, ['auth'], 'readwrite', tx => {
+        tx.objectStore('auth').put({ key: AUTH_KEY, ...this.session });
+      });
+      this.emitState();
+    }
+    return result;
+  }
+
+  async listStaff() {
+    const result = await this.authRequest('/staff');
+    return result.staff || [];
+  }
+
+  async createAttendant({ name, phone, pin }) {
+    return this.authRequest('/staff', {
+      method: 'POST',
+      body: JSON.stringify({ name, phone, pin }),
+    });
+  }
+
+  async resetStaffPin(staffId, pin) {
+    return this.authRequest(`/staff/${staffId}/reset-pin`, {
+      method: 'POST',
+      body: JSON.stringify({ pin: String(pin) }),
+    });
+  }
+
+  async setStaffActive(staffId, active) {
+    return this.authRequest(`/staff/${staffId}/active`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active: !!active }),
+    });
+  }
+
+  async updateStaff(staffId, { name, phone }) {
+    return this.authRequest(`/staff/${staffId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name, phone }),
+    });
+  }
+
+  async deleteStaff(staffId) {
+    return this.authRequest(`/staff/${staffId}`, { method: 'DELETE' });
+  }
+
+  async addProduct(product) {
+    return this.authRequest('/products', {
+      method: 'POST',
+      body: JSON.stringify(product),
+    });
+  }
+}
+
+export { AuthExpiredError, makeUuid };

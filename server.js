@@ -1,0 +1,715 @@
+/* ============================================================================
+ * GentsThriftKe — API
+ *
+ * The one idea worth understanding here:  this service holds NO permissions of
+ * its own.  It connects as gt_app, which owns nothing, and then on every single
+ * request opens a transaction and does
+ *
+ *     SET LOCAL app.staff_id = <the caller>;
+ *     SET LOCAL ROLE gt_owner | gt_attendant;
+ *
+ * SET LOCAL is transaction-scoped, so a pooled connection can never carry one
+ * person's privileges into the next person's request.  Everything the attendant
+ * is not allowed to do is refused by Postgres, not by an `if` in this file.
+ * A bug in the routing below is a bug; it is not a way to read the cost prices.
+ * ========================================================================== */
+
+'use strict';
+const Fastify = require('fastify');
+const { Pool } = require('pg');
+const jwt = require('jsonwebtoken');
+const { readFile } = require('node:fs/promises');
+const path = require('node:path');
+
+const PORT       = process.env.PORT || 3000;
+const JWT_SECRET = process.env.JWT_SECRET;
+const DB_URL     = process.env.DATABASE_URL;
+const SSL_KEY    = process.env.SSL_KEY_PATH;
+const SSL_CERT   = process.env.SSL_CERT_PATH;
+const SSL_PFX    = process.env.SSL_PFX_PATH;
+const SSL_PFX_PW = process.env.SSL_PFX_PASS;
+
+if (!JWT_SECRET || JWT_SECRET.length < 32) {
+  console.error('JWT_SECRET must be set to at least 32 characters.');
+  process.exit(1);
+}
+if (!DB_URL) { console.error('DATABASE_URL must be set.'); process.exit(1); }
+
+const pool = new Pool({
+  connectionString: DB_URL,
+  max: 10,
+  idleTimeoutMillis: 30_000,
+  ssl: process.env.PGSSL === 'require' ? { rejectUnauthorized: false } : undefined,
+});
+
+const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' } });
+
+/* -------------------------------------------------------------- phone app */
+// Keep the phone UI on the same origin as the API. That avoids CORS entirely
+// and means the browser's auth token never has to cross an extra origin.
+app.get('/', async (req, reply) => {
+  try {
+    const html = await readFile(path.join(__dirname, 'gentsthrift.html'), 'utf8');
+    return reply.type('text/html; charset=utf-8').send(html);
+  } catch (e) {
+    req.log.error(e, 'phone app is missing');
+    return reply.code(404).send({ error: 'Phone app is not installed' });
+  }
+});
+
+app.get('/sync.js', async (req, reply) => {
+  try {
+    const script = await readFile(path.join(__dirname, 'public', 'sync.js'), 'utf8');
+    return reply.type('application/javascript; charset=utf-8').send(script);
+  } catch (e) {
+    req.log.error(e, 'sync client is missing');
+    return reply.code(404).send({ error: 'Sync client is not installed' });
+  }
+});
+
+/* -------------------------------------------------------------- helpers */
+
+/** Run a function inside a transaction bound to one person's identity+role. */
+async function asStaff(staff, fn) {
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    await c.query('SELECT set_config($1,$2,true)', ['app.staff_id', staff.id]);
+    await c.query(`SET LOCAL ROLE ${staff.role === 'owner' ? 'gt_owner' : 'gt_attendant'}`);
+    const out = await fn(c);
+    await c.query('COMMIT');
+    return out;
+  } catch (e) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/* Postgres tells us plainly when a rule was broken; pass that through rather
+ * than inventing a generic 500 that hides what actually happened. */
+function toHttp(err) {
+  switch (err.code) {
+    case 'P0001': return { status: 409, message: err.message };           // raise exception
+    case '23505': return { status: 409, message: 'Already recorded' };     // unique
+    case '23503': return { status: 400, message: 'Unknown reference' };    // fk
+    case '23514': return { status: 400, message: err.message };            // check
+    case '42501': return { status: 403, message: 'Not allowed for your role' };
+    default:      return { status: 500, message: 'Something went wrong' };
+  }
+}
+
+/* -------------------------------------------------------------- auth */
+
+app.decorate('auth', async (req, reply) => {
+  const h = req.headers.authorization || '';
+  if (!h.startsWith('Bearer ')) return reply.code(401).send({ error: 'Sign in first' });
+  try {
+    req.staff = jwt.verify(h.slice(7), JWT_SECRET);
+  } catch {
+    return reply.code(401).send({ error: 'Your session expired, sign in again' });
+  }
+});
+
+app.decorate('ownerOnly', async (req, reply) => {
+  if (req.staff?.role !== 'owner') {
+    return reply.code(403).send({ error: 'Only the owner can do that' });
+  }
+});
+
+// A shop phone gets left on a counter. Short PIN, hard rate limit.
+const attempts = new Map();
+function throttle(phone) {
+  const now = Date.now();
+  const a = attempts.get(phone) || { n: 0, until: 0 };
+  if (a.until > now) return Math.ceil((a.until - now) / 1000);
+  return 0;
+}
+function noteFailure(phone) {
+  const a = attempts.get(phone) || { n: 0, until: 0 };
+  a.n += 1;
+  if (a.n >= 5) { a.until = Date.now() + 15 * 60_000; a.n = 0; }
+  attempts.set(phone, a);
+}
+
+app.post('/auth/login', async (req, reply) => {
+  const { phone, pin } = req.body || {};
+  if (!phone || !pin) return reply.code(400).send({ error: 'Phone and PIN are both needed' });
+
+  const wait = throttle(phone);
+  if (wait) return reply.code(429).send({ error: `Too many tries. Wait ${Math.ceil(wait/60)} minutes.` });
+
+  // The PIN is checked by pgcrypto; the plaintext never lives in this process
+  // beyond the parameter binding. staff now has row-level security scoped to
+  // a shop the caller isn't authenticated into yet, so login goes through a
+  // SECURITY DEFINER function that can see every shop, same as sp_record_sale
+  // does for cost.
+  const { rows } = await pool.query(
+    `SELECT id, name, phone, role, shop_id FROM fn_authenticate_staff($1, $2)`,
+    [String(phone), String(pin)]);
+
+  if (!rows.length) { noteFailure(phone); return reply.code(401).send({ error: 'Wrong phone or PIN' }); }
+  attempts.delete(phone);
+
+  const staff = rows[0];
+  const token = jwt.sign({ id: staff.id, name: staff.name, role: staff.role, shop_id: staff.shop_id },
+                         JWT_SECRET, { expiresIn: '30d' });   // shop phones stay signed in
+  return { token, staff: { id: staff.id, name: staff.name, phone: staff.phone, role: staff.role } };
+});
+
+// Self-service: update my own name/phone. Requires the current PIN, same as
+// changing it, since the phone number is also the login identifier.
+app.post('/auth/update-profile', { preHandler: [app.auth] }, async (req, reply) => {
+  const current = String(req.body?.current_pin || '');
+  const name = req.body?.name != null ? String(req.body.name).trim() : null;
+  const phone = req.body?.phone != null ? String(req.body.phone).trim() : null;
+  if (name === '') return reply.code(400).send({ error: 'Name cannot be blank' });
+  if (phone !== null && !/^\+?[0-9]{9,15}$/.test(phone)) return reply.code(400).send({ error: 'Enter a valid phone number' });
+  if (name === null && phone === null) return reply.code(400).send({ error: 'Nothing to update' });
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `UPDATE staff SET name = COALESCE($2, name), phone = COALESCE($3, phone)
+          WHERE id = $1 AND pin_hash = crypt($4, pin_hash)
+          RETURNING id, name, phone, role`,
+        [req.staff.id, name, phone, current]);
+      if (!rows.length) throw Object.assign(new Error('Current PIN is incorrect'), { code: 'P0001' });
+      return rows[0];
+    });
+  } catch (e) {
+    if (e.code === '23505') return reply.code(409).send({ error: 'That phone number is already registered' });
+    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
+  }
+});
+
+// Self-service: change my own PIN. Works for owner and attendant alike.
+app.post('/auth/change-pin', { preHandler: [app.auth] }, async (req, reply) => {
+  const current = String(req.body?.current_pin || '');
+  const next = String(req.body?.new_pin || '');
+  if (!/^[0-9]{4,6}$/.test(next)) return reply.code(400).send({ error: 'New PIN must be 4 to 6 digits' });
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `UPDATE staff SET pin_hash = crypt($2, gen_salt('bf'))
+          WHERE id = $1 AND pin_hash = crypt($3, pin_hash) RETURNING id`,
+        [req.staff.id, next, current]);
+      if (!rows.length) throw Object.assign(new Error('Current PIN is incorrect'), { code: 'P0001' });
+      return { changed: true };
+    });
+  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
+});
+
+/* -------------------------------------------------------------- catalogue */
+
+// Everyone gets this. The attendant's version simply has no cost column,
+// because the view they are allowed to read does not contain one.
+app.get('/catalogue', { preHandler: [app.auth] }, async (req, reply) => {
+  try {
+    return await asStaff(req.staff, async c => {
+      const q = req.staff.role === 'owner'
+        ? `SELECT product_id, name, category, sell_price, on_hand, stock_status,
+                  avg_cost, stock_value_cost
+             FROM v_stock_on_hand WHERE active ORDER BY name`
+        : `SELECT product_id, name, category, sell_price, on_hand, stock_status
+             FROM v_catalogue_public ORDER BY name`;
+      return { products: (await c.query(q)).rows };
+    });
+  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
+});
+
+app.post('/products', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  const name = (req.body?.name || '').trim();
+  const price = Number(req.body?.sell_price);
+  const reorder = req.body?.reorder_level != null ? Number(req.body.reorder_level) : null;
+  if (!name) return reply.code(400).send({ error: 'Name is required' });
+  if (!Number.isFinite(price) || price < 0) return reply.code(400).send({ error: 'Enter a valid sell price' });
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `INSERT INTO product (name, category, sell_price, reorder_level)
+         VALUES ($1,$2,$3,COALESCE($4,2)) RETURNING id, name, category, sell_price, reorder_level`,
+        [name, (req.body?.category || 'Other').trim(), price, Number.isFinite(reorder) ? reorder : null]);
+      const product = rows[0];
+
+      const qty = Number(req.body?.opening_qty);
+      if (Number.isFinite(qty) && qty > 0) {
+        const cost = Number(req.body?.unit_cost);
+        if (!Number.isFinite(cost) || cost < 0) {
+          throw Object.assign(new Error('Enter a valid unit cost for opening stock'), { code: '23514' });
+        }
+        await c.query(
+          `SELECT sp_receive_stock(gen_random_uuid(), $1, $2, $3, $4, now(), 'Opening stock')`,
+          [product.id, qty, cost, req.staff.id]);
+      }
+      return product;
+    });
+  } catch (e) {
+    if (e.code === '23505') return reply.code(409).send({ error: 'A product with that name already exists' });
+    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
+  }
+});
+
+/* -------------------------------------------------------------- team
+ *
+ * An owner manages their own attendants. Which shop "own" means is never
+ * passed by this code — shop_id is filled in and checked by the database
+ * (trg_set_shop_id and the staff RLS policies), so there is no query here
+ * whose mistake could leak or edit another shop's team.
+ */
+
+app.get('/staff', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  try {
+    return await asStaff(req.staff, async c => ({
+      staff: (await c.query(
+        `SELECT id, name, phone, active, created_at FROM staff
+          WHERE role = 'attendant' ORDER BY name`)).rows,
+    }));
+  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
+});
+
+app.post('/staff', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  const name = (req.body?.name || '').trim();
+  const phone = (req.body?.phone || '').trim();
+  const pin = String(req.body?.pin || '');
+  if (!name) return reply.code(400).send({ error: 'Name is required' });
+  if (!/^\+?[0-9]{9,15}$/.test(phone)) return reply.code(400).send({ error: 'Enter a valid phone number' });
+  if (!/^[0-9]{4,6}$/.test(pin)) return reply.code(400).send({ error: 'PIN must be 4 to 6 digits' });
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `INSERT INTO staff (name, phone, role, pin_hash)
+         VALUES ($1,$2,'attendant',crypt($3, gen_salt('bf')))
+         RETURNING id, name, phone, active, created_at`,
+        [name, phone, pin]);
+      return rows[0];
+    });
+  } catch (e) {
+    if (e.code === '23505') return reply.code(409).send({ error: 'That phone number is already registered' });
+    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
+  }
+});
+
+app.post('/staff/:id/reset-pin', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  const pin = String(req.body?.pin || '');
+  if (!/^[0-9]{4,6}$/.test(pin)) return reply.code(400).send({ error: 'PIN must be 4 to 6 digits' });
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `UPDATE staff SET pin_hash = crypt($2, gen_salt('bf'))
+          WHERE id = $1 AND role = 'attendant' RETURNING id, name`,
+        [req.params.id, pin]);
+      if (!rows.length) return reply.code(404).send({ error: 'No such attendant' });
+      return { reset: true, staff: rows[0] };
+    });
+  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
+});
+
+app.patch('/staff/:id/active', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  const active = !!req.body?.active;
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `UPDATE staff SET active = $2 WHERE id = $1 AND role = 'attendant'
+         RETURNING id, name, active`,
+        [req.params.id, active]);
+      if (!rows.length) return reply.code(404).send({ error: 'No such attendant' });
+      return rows[0];
+    });
+  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
+});
+
+app.patch('/staff/:id', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  const name = req.body?.name != null ? String(req.body.name).trim() : null;
+  const phone = req.body?.phone != null ? String(req.body.phone).trim() : null;
+  if (name === '' ) return reply.code(400).send({ error: 'Name cannot be blank' });
+  if (phone !== null && !/^\+?[0-9]{9,15}$/.test(phone)) return reply.code(400).send({ error: 'Enter a valid phone number' });
+  if (name === null && phone === null) return reply.code(400).send({ error: 'Nothing to update' });
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `UPDATE staff SET name = COALESCE($2, name), phone = COALESCE($3, phone)
+          WHERE id = $1 AND role = 'attendant'
+          RETURNING id, name, phone, active`,
+        [req.params.id, name, phone]);
+      if (!rows.length) return reply.code(404).send({ error: 'No such attendant' });
+      return rows[0];
+    });
+  } catch (e) {
+    if (e.code === '23505') return reply.code(409).send({ error: 'That phone number is already registered' });
+    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
+  }
+});
+
+app.delete('/staff/:id', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `DELETE FROM staff WHERE id = $1 AND role = 'attendant' RETURNING id`,
+        [req.params.id]);
+      if (!rows.length) return reply.code(404).send({ error: 'No such attendant' });
+      return { deleted: true };
+    });
+  } catch (e) {
+    // Sales, shifts or stock movements already reference this attendant — the
+    // foreign keys refuse to let their history be orphaned. Deactivate instead.
+    if (e.code === '23503') return reply.code(409).send({ error: 'This attendant has recorded activity and cannot be deleted. Deactivate them instead.' });
+    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
+  }
+});
+
+/* -------------------------------------------------------------- sync
+ *
+ * The phone works offline and keeps a queue.  It posts the whole queue whenever
+ * it has signal.  Each operation carries a client_uuid minted on the device, so
+ * posting the same batch five times over a bad connection produces one sale.
+ *
+ * Each operation runs in its own transaction: one bad row (a piece that sold
+ * out while the phone was offline) must not throw away the other nine.
+ */
+app.post('/sync', { preHandler: [app.auth] }, async (req, reply) => {
+  const ops = Array.isArray(req.body?.operations) ? req.body.operations : [];
+  if (ops.length > 200) return reply.code(413).send({ error: 'Send at most 200 at a time' });
+
+  const results = [];
+  for (const op of ops) {
+    try {
+      if (!UUID.test(op.client_uuid || '')) throw Object.assign(new Error('Bad client_uuid'), { code: '23514' });
+
+      const out = await asStaff(req.staff, async c => {
+        switch (op.type) {
+          case 'sale': {
+            const { rows } = await c.query(
+              `SELECT sp_record_sale($1,$2,$3::jsonb,$4::jsonb,$5,$6,
+                                     COALESCE($7::timestamptz, now()),$8) AS id`,
+              [op.client_uuid, req.staff.id, JSON.stringify(op.lines || []),
+               JSON.stringify(op.payments || []), op.customer_name || null,
+               op.customer_phone || null, op.occurred_at || null, op.note || null]);
+            return { sale_id: rows[0].id };
+          }
+          case 'payment': {           // clearing a debt later
+            const { rows } = await c.query(
+              `INSERT INTO payment (sale_id, client_uuid, method, amount, staff_id, shift_id, mpesa_ref)
+               VALUES ($1,$2,$3,$4,$5,
+                       (SELECT id FROM shift WHERE staff_id=$5 AND closed_at IS NULL),$6)
+               ON CONFLICT (client_uuid) DO UPDATE SET amount = payment.amount
+               RETURNING id`,
+              [op.sale_id, op.client_uuid, op.method, op.amount, req.staff.id, op.mpesa_ref || null]);
+            return { payment_id: rows[0].id };
+          }
+          case 'delivery': {          // owner only; RLS refuses the attendant
+            const { rows } = await c.query(
+              `SELECT sp_receive_stock($1,$2,$3,$4,$5,COALESCE($6::timestamptz,now()),$7) AS id`,
+              [op.client_uuid, op.product_id, op.qty, op.unit_cost, req.staff.id,
+               op.occurred_at || null, op.note || null]);
+            return { movement_id: rows[0].id };
+          }
+          case 'write_off': {
+            const { rows } = await c.query(
+              `INSERT INTO stock_movement (client_uuid, product_id, qty_delta, reason, staff_id, note)
+               VALUES ($1,$2,$3,'write_off',$4,$5)
+               ON CONFLICT (client_uuid) DO NOTHING RETURNING id`,
+              [op.client_uuid, op.product_id, -Math.abs(op.qty), req.staff.id, op.note || null]);
+            return { movement_id: rows[0]?.id ?? null };
+          }
+          default:
+            throw Object.assign(new Error(`Unknown operation "${op.type}"`), { code: '23514' });
+        }
+      });
+      results.push({ client_uuid: op.client_uuid, ok: true, ...out });
+    } catch (e) {
+      const h = toHttp(e);
+      req.log.warn({ err: e, op: op.type }, 'sync operation rejected');
+      // ok:false with a reason the phone can show the attendant in plain words,
+      // and a retryable flag so the queue knows whether to keep the row.
+      results.push({
+        client_uuid: op.client_uuid, ok: false, error: h.message,
+        retryable: h.status >= 500,
+      });
+    }
+  }
+  return { results, server_time: new Date().toISOString() };
+});
+
+/* -------------------------------------------------------------- shifts */
+
+app.post('/shifts/open', { preHandler: [app.auth] }, async (req, reply) => {
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `INSERT INTO shift (staff_id, opening_float) VALUES ($1,$2) RETURNING id, opened_at`,
+        [req.staff.id, req.body?.opening_float ?? 0]);
+      return rows[0];
+    });
+  } catch (e) {
+    if (e.code === '23505') return reply.code(409).send({ error: 'You already have a shift open' });
+    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
+  }
+});
+
+// The attendant closes with a counted number and is told nothing about the
+// variance. The owner sees it. That asymmetry is the whole point: a count you
+// can adjust until it matches is not a count.
+app.post('/shifts/close', { preHandler: [app.auth] }, async (req, reply) => {
+  const counted = Number(req.body?.counted_cash);
+  if (!Number.isFinite(counted) || counted < 0) {
+    return reply.code(400).send({ error: 'Enter the cash you counted' });
+  }
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `UPDATE shift SET closed_at = now(), counted_cash = $2, close_note = $3
+          WHERE staff_id = $1 AND closed_at IS NULL RETURNING id`,
+        [req.staff.id, counted, req.body?.note || null]);
+      if (!rows.length) throw Object.assign(new Error('No shift is open'), { code: 'P0001' });
+      return { closed: true, shift_id: rows[0].id };
+    });
+  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
+});
+
+// Lets the phone check "do I already have a shift open?" before nagging for
+// an opening float on every login.
+app.get('/shifts/current', { preHandler: [app.auth] }, async (req, reply) => {
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `SELECT id, opened_at, opening_float FROM shift
+          WHERE staff_id = $1 AND closed_at IS NULL`,
+        [req.staff.id]);
+      return { open: rows.length > 0, shift: rows[0] || null };
+    });
+  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
+});
+
+app.get('/shifts', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  try {
+    return await asStaff(req.staff, async c => ({
+      shifts: (await c.query(
+        `SELECT * FROM v_shift_reconciliation ORDER BY opened_at DESC LIMIT 60`)).rows,
+    }));
+  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
+});
+
+/* -------------------------------------------------------------- owner reads */
+
+app.get('/dashboard', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  try {
+    return await asStaff(req.staff, async c => {
+      const [pnl, stock, slow, debt, bills, shrink] = await Promise.all([
+        c.query(`SELECT * FROM v_month_pnl LIMIT 13`),
+        c.query(`SELECT COALESCE(SUM(stock_value_cost),0) cost,
+                        COALESCE(SUM(stock_value_retail),0) retail
+                   FROM v_stock_on_hand WHERE active`),
+        c.query(`SELECT name, on_hand, days_of_cover, sell_through_pct, stock_value_cost
+                   FROM v_product_velocity
+                  WHERE on_hand > 0 AND (days_of_cover IS NULL OR days_of_cover > 90)
+                  ORDER BY stock_value_cost DESC`),
+        c.query(`SELECT * FROM v_debtors`),
+        c.query(`SELECT * FROM bill WHERE paid_at IS NULL ORDER BY due_date`),
+        c.query(`SELECT * FROM v_shrinkage LIMIT 20`),
+      ]);
+      return {
+        months: pnl.rows,
+        stock: stock.rows[0],
+        slow_movers: slow.rows,
+        capital_stuck: slow.rows.reduce((t, r) => t + Number(r.stock_value_cost), 0),
+        debtors: debt.rows,
+        unpaid_bills: bills.rows,
+        shrinkage: shrink.rows,
+      };
+    });
+  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
+});
+
+app.post('/sales/:id/void', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  const reason = (req.body?.reason || '').trim();
+  if (!reason) return reply.code(400).send({ error: 'Say why it is being voided' });
+  try {
+    return await asStaff(req.staff, async c => {
+      await c.query(`SELECT sp_void_sale($1,$2,$3)`, [req.params.id, req.staff.id, reason]);
+      return { voided: true };
+    });
+  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
+});
+
+app.patch('/products/:id/price', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  const price = Number(req.body?.sell_price);
+  if (!Number.isFinite(price) || price < 0) return reply.code(400).send({ error: 'Enter a valid price' });
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `UPDATE product SET sell_price=$2 WHERE id=$1 RETURNING id, name, sell_price`,
+        [req.params.id, price]);
+      if (!rows.length) return reply.code(404).send({ error: 'No such product' });
+      return rows[0];
+    });
+  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
+});
+
+app.post('/bills', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  const { name, amount, due_date } = req.body || {};
+  if (!name || !due_date) return reply.code(400).send({ error: 'Name and due date are needed' });
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `INSERT INTO bill (period, name, amount, due_date)
+         VALUES (date_trunc('month',$3::date)::date,$1,$2,$3) RETURNING *`,
+        [name, amount ?? 0, due_date]);
+      return rows[0];
+    });
+  } catch (e) {
+    if (e.code === '23505') return reply.code(409).send({ error: 'That bill is already recorded for the month' });
+    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
+  }
+});
+
+app.post('/bills/:id/paid', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+  try {
+    return await asStaff(req.staff, async c => {
+      const { rows } = await c.query(
+        `UPDATE bill SET paid_at = now(), paid_by = $2 WHERE id = $1 AND paid_at IS NULL
+         RETURNING id, name, amount`, [req.params.id, req.staff.id]);
+      if (!rows.length) return reply.code(409).send({ error: 'Already marked paid' });
+      return rows[0];
+    });
+  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
+});
+
+app.get('/health', async () => {
+  await pool.query('SELECT 1');
+  return { ok: true, at: new Date().toISOString() };
+});
+
+/* -------------------------------------------------------------- dev helpers
+ * Small, explicitly opt-in endpoints to help local development when direct
+ * DB access from helper scripts is not available. Protected by DEBUG_SECRET
+ * and restricted to requests originating from localhost only.
+ */
+if (process.env.DEBUG_SECRET) {
+  app.post('/debug/reset-owner', async (req, reply) => {
+    const secret = req.headers['x-debug-secret'] || req.query.debug_secret;
+    const remote = req.ip || req.socket.remoteAddress || '';
+    if (secret !== process.env.DEBUG_SECRET) return reply.code(403).send({ error: 'Bad secret' });
+    // Accept connections only from the loopback interface for safety.
+    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote)) {
+      return reply.code(403).send({ error: 'Local requests only' });
+    }
+    const phone = String(req.body?.phone || '').trim();
+    if (!phone) return reply.code(400).send({ error: 'Provide the phone number to reset' });
+    try {
+      // staff has row-level security scoped to an authenticated session this
+      // route deliberately has none of, so the reset goes through a narrow
+      // SECURITY DEFINER function rather than a bare UPDATE (which would
+      // silently match zero rows under RLS and give a false "success").
+      const { rows } = await pool.query('SELECT * FROM fn_debug_reset_pin($1)', [phone]);
+      if (!rows.length) return reply.code(404).send({ error: 'No staff with that phone number' });
+      return { ok: true, message: `PIN reset to 1234 for ${rows[0].name} (${rows[0].role})` };
+    } catch (e) {
+      req.log.error(e);
+      return reply.code(500).send({ error: e.message });
+    }
+  });
+}
+
+/* -------------------------------------------------------------- lifecycle */
+
+const close = async () => { app.log.info('shutting down'); await app.close(); await pool.end(); process.exit(0); };
+process.on('SIGTERM', close);
+process.on('SIGINT', close);
+
+if (require.main === module) {
+  const listenOpts = { port: PORT, host: '0.0.0.0' };
+
+  if (SSL_PFX) {
+    const fs = require('fs');
+    listenOpts.https = {
+      pfx: fs.readFileSync(SSL_PFX),
+      passphrase: SSL_PFX_PW || undefined
+    };
+  } else if (SSL_KEY && SSL_CERT) {
+    const fs = require('fs');
+    listenOpts.https = {
+      key: fs.readFileSync(SSL_KEY),
+      cert: fs.readFileSync(SSL_CERT)
+    };
+  }
+
+  if (listenOpts.https) {
+    // Start Fastify on an internal HTTP port and expose an HTTPS proxy on the
+    // public port. This avoids issues with platform https plumbing and lets us
+    // present a PFX on Windows reliably.
+    const httpsOpts = listenOpts.https;
+    const baseInternal = Number(process.env.INTERNAL_PORT || (PORT + 1));
+    const maxTries = 8;
+    app.log.info('Starting internal HTTP server for Fastify', { basePort: baseInternal, maxTries });
+
+    // Try to bind Fastify to an internal loopback port; if it's in use try
+    // a few nearby ports before giving up. This prevents EADDRINUSE when a
+    // stale process left the port occupied.
+    (async function tryStartInternal() {
+      const http = require('http');
+      const https = require('https');
+      let internalPort = baseInternal;
+      let started = false;
+      for (let attempt = 0; attempt < maxTries; attempt++, internalPort++) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await app.listen({ port: internalPort, host: '127.0.0.1' });
+          app.log.info('Server listening at', { internalPort });
+          started = true;
+          break;
+        } catch (err) {
+          if (err && err.code === 'EADDRINUSE') {
+            app.log.warn({ port: internalPort }, 'Internal port in use, trying next');
+            // try next port
+            // eslint-disable-next-line no-continue
+            continue;
+          }
+          app.log.error(err, 'Failed to start internal server');
+          process.exit(1);
+        }
+      }
+      if (!started) {
+        app.log.error({ baseInternal, maxTries }, 'Unable to bind any internal port');
+        process.exit(1);
+      }
+
+      // internalPort is now bound; create the HTTPS proxy that forwards to it
+      const proxy = (req, res) => {
+        const opts = {
+          hostname: '127.0.0.1',
+          port: internalPort,
+          path: req.url,
+          method: req.method,
+          headers: req.headers,
+        };
+        const p = http.request(opts, pres => {
+          res.writeHead(pres.statusCode, pres.headers);
+          pres.pipe(res, { end: true });
+        });
+        p.on('error', err => { app.log.error(err); res.writeHead(502); res.end('Bad gateway'); });
+        req.pipe(p, { end: true });
+      };
+
+      const server = https.createServer(httpsOpts, proxy);
+      server.on('error', err => {
+        if (err && err.code === 'EADDRINUSE') {
+          app.log.error({ port: PORT }, 'Public HTTPS port already in use — pick another PORT or stop the conflicting process');
+          process.exit(1);
+        }
+        app.log.error(err, 'HTTPS proxy failed');
+        process.exit(1);
+      });
+      server.listen(PORT, '0.0.0.0', () => {
+        app.log.info('HTTPS proxy listening', { port: PORT });
+      });
+    }());
+  } else {
+    app.log.info('Starting without HTTPS (HTTP)');
+    app.listen(listenOpts)
+       .catch(e => { app.log.error(e); process.exit(1); });
+  }
+}
+module.exports = { app, pool, asStaff };

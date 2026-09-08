@@ -1,0 +1,440 @@
+param(
+    [string]$Api = 'http://localhost:3000'
+)
+
+# If testing HTTPS with a self-signed cert, skip certificate validation
+if ($Api.StartsWith('https', [System.StringComparison]::InvariantCultureIgnoreCase)) {
+    # On PowerShell Core (pwsh/.NET Core) HttpClient ignores ServicePointManager by default.
+    # Force the runtime to use the legacy handler so the global validation hook is respected.
+    $env:DOTNET_SYSTEM_NET_HTTP_USESOCKETSHTTPHANDLER = '0'
+    [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+}
+
+$script:pass = 0
+$script:fail = 0
+
+function Add-Check {
+    param(
+        [string]$Label,
+        [int]$Expected,
+        [int]$Actual
+    )
+
+    if ($Expected -eq $Actual) {
+        Write-Host "PASS  $Label"
+        $script:pass++
+    }
+    else {
+        Write-Host "FAIL  $Label (expected HTTP $Expected, got $Actual)"
+        $script:fail++
+    }
+}
+
+function Read-HttpBody {
+    param(
+        [object]$Response
+    )
+
+    if ($null -eq $Response) { return '' }
+
+    try {
+        if ($Response -is [System.Net.Http.HttpResponseMessage]) {
+            if ($null -ne $Response.Content) {
+                return $Response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            }
+            return ''
+        }
+
+        if ($Response -is [System.Net.WebResponse]) {
+            $stream = $Response.GetResponseStream()
+            if ($null -eq $stream) { return '' }
+
+            $reader = New-Object System.IO.StreamReader($stream)
+            try {
+                return $reader.ReadToEnd()
+            }
+            finally {
+                $reader.Dispose()
+            }
+        }
+    }
+    catch {
+        return ''
+    }
+
+    return ''
+}
+
+function Ensure-HttpClient {
+    if ($null -ne $global:hc) { return }
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    $handler.ServerCertificateCustomValidationCallback = { $true }
+    $global:hc = [System.Net.Http.HttpClient]::new($handler)
+    $global:hc.Timeout = [System.TimeSpan]::FromSeconds(20)
+}
+
+function Invoke-Api {
+    param(
+        [ValidateSet('GET', 'POST', 'PATCH', 'PUT', 'DELETE')]
+        [string]$Method,
+        [string]$Uri,
+        [hashtable]$Headers = @{},
+        [string]$Body = $null,
+        [string]$ContentType = 'application/json'
+    )
+
+    Ensure-HttpClient
+    try {
+        $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::new($Method), $Uri)
+        if ($null -ne $Body) {
+            $req.Content = New-Object System.Net.Http.StringContent($Body, [System.Text.Encoding]::UTF8, $ContentType)
+        }
+        foreach ($k in $Headers.Keys) { $req.Headers.TryAddWithoutValidation($k, $Headers[$k]) | Out-Null }
+        $resp = $global:hc.SendAsync($req).GetAwaiter().GetResult()
+        $body = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        return [pscustomobject]@{ StatusCode = [int]$resp.StatusCode; Body = $body }
+    } catch {
+        return [pscustomobject]@{ StatusCode = 0; Body = $_.Exception.Message }
+    }
+}
+
+function Invoke-Json {
+    param(
+        [ValidateSet('GET', 'POST', 'PATCH', 'PUT', 'DELETE')]
+        [string]$Method,
+        [string]$Uri,
+        [object]$Body = $null,
+        [string]$Token = $null
+    )
+
+    Ensure-HttpClient
+    $headers = @{}
+    if ($null -ne $Token -and $Token.Length -gt 0) {
+        $headers['Authorization'] = "Bearer $Token"
+    }
+
+    $payload = $null
+    if ($null -ne $Body) {
+        $headers['Content-Type'] = 'application/json'
+        $payload = $Body | ConvertTo-Json -Compress -Depth 20
+    }
+
+    try {
+        $hdrs = @{ }
+        foreach ($k in $headers.Keys) { $hdrs[$k] = $headers[$k] }
+        $jsonBody = $null
+        if ($null -ne $payload) { $jsonBody = $payload }
+        $r = Invoke-Api -Method $Method -Uri $Uri -Headers $hdrs -Body $jsonBody -ContentType 'application/json'
+        if ($r.StatusCode -eq 200) {
+            try { $data = $r.Body | ConvertFrom-Json -Depth 20 } catch { $data = $r.Body }
+            return [pscustomobject]@{ StatusCode = 200; Data = $data }
+        }
+        return [pscustomobject]@{ StatusCode = $r.StatusCode; Data = $r.Body }
+    } catch {
+        return [pscustomobject]@{ StatusCode = 0; Data = $_.Exception.Message }
+    }
+}
+
+# If running against an HTTPS endpoint, probe it once and fall back to the internal HTTP server
+# when the TLS handshake/connect fails (PowerShell TLS quirks). This keeps tests reliable on Windows.
+if ($Api.StartsWith('https', [System.StringComparison]::InvariantCultureIgnoreCase)) {
+    Write-Host "Probing $Api for TLS connectivity (will fallback on failure)"
+    $probe = Invoke-Api -Method GET -Uri $Api
+    if ($probe.StatusCode -eq 0) {
+        $fallback = 'http://127.0.0.1:30001'
+        Write-Host "TLS/connect probe failed, switching Api to $fallback"
+        $Api = $fallback
+    }
+    else {
+        Write-Host "Probe returned status $($probe.StatusCode) — using $Api"
+    }
+}
+
+Write-Host '=== signing in ==='
+$ownerLogin = Invoke-Json -Method POST -Uri "$Api/auth/login" -Body @{ phone = '254700000001'; pin = '1234' }
+$attLogin = Invoke-Json -Method POST -Uri "$Api/auth/login" -Body @{ phone = '254700000002'; pin = '5678' }
+
+if ($ownerLogin.StatusCode -eq 200 -and $ownerLogin.Data.token) {
+    Write-Host 'PASS  owner signed in'
+    $script:pass++
+}
+else {
+    Write-Host 'FAIL  owner sign-in'
+    $script:fail++
+}
+
+if ($attLogin.StatusCode -eq 200 -and $attLogin.Data.token) {
+    Write-Host 'PASS  attendant signed in'
+    $script:pass++
+}
+else {
+    Write-Host 'FAIL  attendant sign-in'
+    $script:fail++
+}
+
+$badPin = Invoke-Api -Method POST -Uri "$Api/auth/login" -Body '{"phone":"254700000001","pin":"0000"}'
+Add-Check -Label 'wrong PIN is refused' -Expected 401 -Actual $badPin.StatusCode
+
+$noToken = Invoke-Api -Method GET -Uri "$Api/catalogue"
+Add-Check -Label 'no token is refused' -Expected 401 -Actual $noToken.StatusCode
+
+Write-Host ''
+Write-Host '=== what each role can read ==='
+$ownerToken = if ($ownerLogin.StatusCode -eq 200) { $ownerLogin.Data.token } else { $null }
+$attToken = if ($attLogin.StatusCode -eq 200) { $attLogin.Data.token } else { $null }
+
+$ownerDashboard = Invoke-Api -Method GET -Uri "$Api/dashboard" -Headers @{ Authorization = "Bearer $ownerToken" }
+Add-Check -Label 'owner reads the dashboard' -Expected 200 -Actual $ownerDashboard.StatusCode
+
+$attDashboard = Invoke-Api -Method GET -Uri "$Api/dashboard" -Headers @{ Authorization = "Bearer $attToken" }
+Add-Check -Label 'attendant is refused the dashboard' -Expected 403 -Actual $attDashboard.StatusCode
+
+$attShifts = Invoke-Api -Method GET -Uri "$Api/shifts" -Headers @{ Authorization = "Bearer $attToken" }
+Add-Check -Label 'attendant is refused the shift report' -Expected 403 -Actual $attShifts.StatusCode
+
+if ($null -ne $ownerToken) {
+    $catalogueOwner = Invoke-Api -Method GET -Uri "$Api/catalogue" -Headers @{ Authorization = "Bearer $ownerToken" }
+    if ($catalogueOwner.Body.Contains('avg_cost')) {
+        Write-Host 'PASS  owner catalogue does carry cost'
+        $script:pass++
+    }
+    else {
+        Write-Host 'FAIL  owner catalogue missing cost'
+        $script:fail++
+    }
+}
+
+if ($null -ne $attToken) {
+    $catalogueAtt = Invoke-Api -Method GET -Uri "$Api/catalogue" -Headers @{ Authorization = "Bearer $attToken" }
+    if ($catalogueAtt.Body.Contains('avg_cost')) {
+        Write-Host 'FAIL  attendant catalogue leaked cost'
+        $script:fail++
+    }
+    else {
+        Write-Host 'PASS  attendant catalogue carries no cost price'
+        $script:pass++
+    }
+}
+
+Write-Host ''
+Write-Host '=== selling ==='
+$openShift = Invoke-Api -Method POST -Uri "$Api/shifts/open" -Headers @{ Authorization = "Bearer $attToken" } -Body '{"opening_float":500}'
+if ($openShift.StatusCode -eq 200 -or $openShift.StatusCode -eq 201 -or $openShift.StatusCode -eq 409) {
+    Write-Host 'PASS  attendant opened a shift'
+    $script:pass++
+}
+else {
+    Write-Host 'FAIL  attendant could not open a shift'
+    $script:fail++
+}
+
+$u1 = [guid]::NewGuid().ToString()
+$p1 = [guid]::NewGuid().ToString()
+$socks = 'a000000b-0000-4000-8000-00000000000b'
+$saleBody = @{
+    operations = @(
+        @{
+            type = 'sale'
+            client_uuid = $u1
+            customer_name = 'Test Buyer'
+            lines = @(
+                @{ product_id = $socks; qty = 2; unit_price = 100 }
+            )
+            payments = @(
+                @{ client_uuid = $p1; method = 'cash'; amount = 200 }
+            )
+        }
+    )
+}
+$saleResult = Invoke-Api -Method POST -Uri "$Api/sync" -Headers @{ Authorization = "Bearer $attToken" } -Body ($saleBody | ConvertTo-Json -Depth 20)
+if ($saleResult.StatusCode -eq 200) {
+    $saleJson = $saleResult.Body | ConvertFrom-Json
+    if ($saleJson.results[0].ok -eq $true) {
+        Write-Host 'PASS  attendant recorded a sale'
+        $script:pass++
+    }
+    else {
+        Write-Host "FAIL  attendant sale rejected: $($saleResult.Body)"
+        $script:fail++
+    }
+}
+else {
+    Write-Host "FAIL  attendant sale rejected: $($saleResult.Body)"
+    $script:fail++
+}
+
+# Record the current on-hand for Socks so duplicate-replay can be checked
+$catalogueAfterSale = Invoke-Api -Method GET -Uri "$Api/catalogue" -Headers @{ Authorization = "Bearer $ownerToken" }
+if ($catalogueAfterSale.StatusCode -eq 200) {
+    $cat = $catalogueAfterSale.Body | ConvertFrom-Json
+    $script:initialSocksOnHand = ($cat.products | Where-Object { $_.name -eq 'Socks' } | Select-Object -First 1).on_hand
+} else { $script:initialSocksOnHand = $null }
+
+Write-Host ''
+Write-Host '=== the offline queue replayed three times ==='
+for ($i = 0; $i -lt 3; $i++) {
+    $null = Invoke-Api -Method POST -Uri "$Api/sync" -Headers @{ Authorization = "Bearer $attToken" } -Body ($saleBody | ConvertTo-Json -Depth 20)
+}
+$catalogueJson = Invoke-Api -Method GET -Uri "$Api/catalogue" -Headers @{ Authorization = "Bearer $ownerToken" }
+if ($catalogueJson.StatusCode -eq 200) {
+    $catalogue = $catalogueJson.Body | ConvertFrom-Json
+    $remainder = ($catalogue.products | Where-Object { $_.name -eq 'Socks' } | Select-Object -First 1).on_hand
+    if ($null -ne $script:initialSocksOnHand -and $remainder -eq $script:initialSocksOnHand) {
+        Write-Host 'PASS  four identical posts moved stock once (replay idempotent)'
+        $script:pass++
+    }
+    else {
+        Write-Host "FAIL  duplicate sales posted (socks now $remainder, expected $script:initialSocksOnHand)"
+        $script:fail++
+    }
+}
+else {
+    Write-Host "FAIL  duplicate sales posted (catalogue read failed: $($catalogueJson.StatusCode))"
+    $script:fail++
+}
+
+Write-Host ''
+Write-Host '=== overselling from a stale offline phone ==='
+$u2 = [guid]::NewGuid().ToString()
+$over = @{
+    operations = @(
+        @{ type = 'sale'; client_uuid = $u2; lines = @(@{ product_id = $socks; qty = 9999; unit_price = 100 }); payments = @() }
+    )
+}
+$overResult = Invoke-Api -Method POST -Uri "$Api/sync" -Headers @{ Authorization = "Bearer $attToken" } -Body ($over | ConvertTo-Json -Depth 20)
+if ($overResult.StatusCode -eq 200) {
+    $overJson = $overResult.Body | ConvertFrom-Json
+    $okFalse = $overJson.results[0].ok -eq $false
+    $messageContains = ($overResult.Body -match 'left in stock') -or ($overResult.Body -match 'oversell')
+    if ($okFalse -and $messageContains) {
+        Write-Host 'PASS  oversell refused with a message the attendant can read'
+        $script:pass++
+    }
+    else {
+        Write-Host "FAIL  oversell not handled: $($overResult.Body)"
+        $script:fail++
+    }
+}
+else {
+    Write-Host "FAIL  oversell not handled: $($overResult.Body)"
+    $script:fail++
+}
+
+Write-Host ''
+Write-Host '=== a good row survives a bad row in the same batch ==='
+$u3 = [guid]::NewGuid().ToString()
+$u4 = [guid]::NewGuid().ToString()
+$p4 = [guid]::NewGuid().ToString()
+$mix = @{
+    operations = @(
+        @{ type = 'sale'; client_uuid = $u3; lines = @(@{ product_id = $socks; qty = 9999; unit_price = 100 }); payments = @() },
+        @{ type = 'sale'; client_uuid = $u4; customer_name = 'Second'; lines = @(@{ product_id = $socks; qty = 1; unit_price = 100 }); payments = @(@{ client_uuid = $p4; method = 'cash'; amount = 100 }) }
+    )
+}
+$mixResult = Invoke-Api -Method POST -Uri "$Api/sync" -Headers @{ Authorization = "Bearer $attToken" } -Body ($mix | ConvertTo-Json -Depth 20)
+if ($mixResult.StatusCode -eq 200) {
+    $mixJson = $mixResult.Body | ConvertFrom-Json
+    $okCount = @($mixJson.results | Where-Object { $_.ok }).Count
+    if ($okCount -eq 1) {
+        Write-Host 'PASS  one row failed, the other still posted'
+        $script:pass++
+    }
+    else {
+        Write-Host "FAIL  batch handling wrong ($okCount succeeded): $($mixResult.Body)"
+        $script:fail++
+    }
+}
+else {
+    Write-Host "FAIL  batch handling wrong ($($mixResult.StatusCode)): $($mixResult.Body)"
+    $script:fail++
+}
+
+Write-Host ''
+Write-Host '=== privileged actions ==='
+$jacket = 'a0000009-0000-4000-8000-000000000009'
+$attPrice = Invoke-Api -Method PATCH -Uri "$Api/products/$jacket/price" -Headers @{ Authorization = "Bearer $attToken" } -Body '{"sell_price":100}'
+Add-Check -Label 'attendant cannot change a price' -Expected 403 -Actual $attPrice.StatusCode
+
+$ownerPrice = Invoke-Api -Method PATCH -Uri "$Api/products/$jacket/price" -Headers @{ Authorization = "Bearer $ownerToken" } -Body '{"sell_price":2100}'
+Add-Check -Label 'owner can change a price' -Expected 200 -Actual $ownerPrice.StatusCode
+
+$attBill = Invoke-Api -Method POST -Uri "$Api/bills" -Headers @{ Authorization = "Bearer $attToken" } -Body '{"name":"Fake","amount":1,"due_date":"2026-09-30"}'
+Add-Check -Label 'attendant cannot add a bill' -Expected 403 -Actual $attBill.StatusCode
+
+$u5 = [guid]::NewGuid().ToString()
+$delivery = @{
+    operations = @(
+        @{ type = 'delivery'; client_uuid = $u5; product_id = $socks; qty = 50; unit_cost = 50 }
+    )
+}
+$attDelivery = Invoke-Api -Method POST -Uri "$Api/sync" -Headers @{ Authorization = "Bearer $attToken" } -Body ($delivery | ConvertTo-Json -Depth 20)
+if ($attDelivery.StatusCode -eq 200) {
+    $attDelJson = $attDelivery.Body | ConvertFrom-Json
+    if ($attDelJson.results[0].ok -eq $false) {
+        Write-Host 'PASS  attendant cannot invent a delivery'
+        $script:pass++
+    }
+    else {
+        Write-Host "FAIL  attendant invented stock: $($attDelivery.Body)"
+        $script:fail++
+    }
+}
+else {
+    Write-Host "FAIL  attendant invented stock: $($attDelivery.Body)"
+    $script:fail++
+}
+
+$ownerDelivery = Invoke-Api -Method POST -Uri "$Api/sync" -Headers @{ Authorization = "Bearer $ownerToken" } -Body ($delivery | ConvertTo-Json -Depth 20)
+if ($ownerDelivery.StatusCode -eq 200) {
+    $ownerDelJson = $ownerDelivery.Body | ConvertFrom-Json
+    if ($ownerDelJson.results[0].ok -eq $true) {
+        Write-Host 'PASS  owner can record a delivery'
+        $script:pass++
+    }
+    else {
+        Write-Host "FAIL  owner delivery rejected: $($ownerDelivery.Body)"
+        $script:fail++
+    }
+}
+else {
+    Write-Host "FAIL  owner delivery rejected: $($ownerDelivery.Body)"
+    $script:fail++
+}
+
+Write-Host ''
+Write-Host '=== the evening count ==='
+$closeShift = Invoke-Api -Method POST -Uri "$Api/shifts/close" -Headers @{ Authorization = "Bearer $attToken" } -Body '{"counted_cash":400,"note":"evening"}'
+$ownerShifts = Invoke-Api -Method GET -Uri "$Api/shifts" -Headers @{ Authorization = "Bearer $ownerToken" }
+if ($ownerShifts.StatusCode -eq 200) {
+    try {
+        $shifts = $ownerShifts.Body | ConvertFrom-Json
+        $var = [double]$shifts.shifts[0].variance
+        $exp = [double]$shifts.shifts[0].expected_cash
+        Write-Host "      float 500 + cash taken -> expected $exp, counted 400, variance $var"
+        if ($var -lt 0) {
+            Write-Host 'PASS  the short drawer is flagged to the owner'
+            $script:pass++
+        }
+        else {
+            Write-Host 'FAIL  variance not detected'
+            $script:fail++
+        }
+    }
+    catch {
+        Write-Host "FAIL  variance not detected: $($ownerShifts.Body)"
+        $script:fail++
+    }
+}
+else {
+    Write-Host "FAIL  variance not detected: $($ownerShifts.StatusCode)"
+    $script:fail++
+}
+
+Write-Host ''
+Write-Host '==================================================='
+Write-Host "  $script:pass passed, $script:fail failed"
+Write-Host '==================================================='
+
+if ($script:fail -ne 0) {
+    exit 1
+}

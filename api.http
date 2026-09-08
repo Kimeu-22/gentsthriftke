@@ -1,0 +1,137 @@
+### GentsThriftKe API — click "Send Request" above any block.
+### Needs the REST Client extension (humao.rest-client).
+### Start the server first: F5, or `npm run dev`.
+
+@host = http://localhost:3000
+
+### Health
+GET {{host}}/health
+
+### Sign in as the OWNER  (change this PIN before the shop test)
+# @name ownerLogin
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{ "phone": "254726650359", "pin": "4026" }
+
+### Sign in as the ATTENDANT
+# @name attLogin
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{ "phone": "254700000002", "pin": "5678" }
+
+@owner = {{ownerLogin.response.body.token}}
+@att   = {{attLogin.response.body.token}}
+
+### Owner catalogue — has avg_cost and stock_value_cost
+GET {{host}}/catalogue
+Authorization: Bearer {{owner}}
+
+### Attendant catalogue — the same products with NO cost anywhere.
+### This is the boundary. Read the response and confirm it for yourself.
+GET {{host}}/catalogue
+Authorization: Bearer {{att}}
+
+### Owner dashboard: months, slow movers, debtors, shrinkage
+GET {{host}}/dashboard
+Authorization: Bearer {{owner}}
+
+### Attendant asks for the dashboard — must be 403
+GET {{host}}/dashboard
+Authorization: Bearer {{att}}
+
+### Attendant opens a shift with a counted float
+POST {{host}}/shifts/open
+Authorization: Bearer {{att}}
+Content-Type: application/json
+
+{ "opening_float": 500 }
+
+### Attendant records a sale (2 pairs of socks, cash)
+### Change both client_uuid values before re-sending, or the server will
+### correctly treat it as the same sale and do nothing. That is the point.
+POST {{host}}/sync
+Authorization: Bearer {{att}}
+Content-Type: application/json
+
+{
+  "operations": [{
+    "type": "sale",
+    "client_uuid": "11111111-aaaa-4aaa-8aaa-111111111111",
+    "customer_name": "Test Buyer",
+    "lines": [{ "product_id": "a000000b-0000-4000-8000-00000000000b", "qty": 2, "unit_price": 100 }],
+    "payments": [{ "client_uuid": "22222222-aaaa-4aaa-8aaa-222222222222", "method": "cash", "amount": 200 }]
+  }]
+}
+
+### Send the exact same batch again — stock must not move a second time
+POST {{host}}/sync
+Authorization: Bearer {{att}}
+Content-Type: application/json
+
+{
+  "operations": [{
+    "type": "sale",
+    "client_uuid": "11111111-aaaa-4aaa-8aaa-111111111111",
+    "customer_name": "Test Buyer",
+    "lines": [{ "product_id": "a000000b-0000-4000-8000-00000000000b", "qty": 2, "unit_price": 100 }],
+    "payments": [{ "client_uuid": "22222222-aaaa-4aaa-8aaa-222222222222", "method": "cash", "amount": 200 }]
+  }]
+}
+
+### A part payment: charged 1800, only 1000 received.
+### The 800 should appear on the owner's debtor list, once, against the order.
+POST {{host}}/sync
+Authorization: Bearer {{att}}
+Content-Type: application/json
+
+{
+  "operations": [{
+    "type": "sale",
+    "client_uuid": "33333333-aaaa-4aaa-8aaa-333333333333",
+    "customer_name": "Owes Money",
+    "lines": [{ "product_id": "a000000a-0000-4000-8000-00000000000a", "qty": 1, "unit_price": 1800 }],
+    "payments": [{ "client_uuid": "44444444-aaaa-4aaa-8aaa-444444444444", "method": "mpesa", "amount": 1000 }]
+  }]
+}
+
+### Oversell from a stale offline phone — rejected, with a readable message
+POST {{host}}/sync
+Authorization: Bearer {{att}}
+Content-Type: application/json
+
+{
+  "operations": [{
+    "type": "sale",
+    "client_uuid": "55555555-aaaa-4aaa-8aaa-555555555555",
+    "lines": [{ "product_id": "a0000009-0000-4000-8000-000000000009", "qty": 999, "unit_price": 2000 }],
+    "payments": []
+  }]
+}
+
+### Attendant tries to change a price — must be 403
+PATCH {{host}}/products/a0000009-0000-4000-8000-000000000009/price
+Authorization: Bearer {{att}}
+Content-Type: application/json
+
+{ "sell_price": 100 }
+
+### Owner changes a price — allowed, and written to price_change
+PATCH {{host}}/products/a0000009-0000-4000-8000-000000000009/price
+Authorization: Bearer {{owner}}
+Content-Type: application/json
+
+{ "sell_price": 2100 }
+
+### Attendant closes the shift with what they counted.
+### Note the response says nothing about the variance.
+POST {{host}}/shifts/close
+Authorization: Bearer {{att}}
+Content-Type: application/json
+
+{ "counted_cash": 600, "note": "evening count" }
+
+### Owner sees expected vs counted, and the difference
+GET {{host}}/shifts
+Authorization: Bearer {{owner}}
