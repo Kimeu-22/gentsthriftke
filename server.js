@@ -497,19 +497,20 @@ app.get('/shifts', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply)
 app.get('/dashboard', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
   try {
     return await asStaff(req.staff, async c => {
-      const [pnl, stock, slow, debt, bills, shrink] = await Promise.all([
-        c.query(`SELECT * FROM v_month_pnl LIMIT 13`),
-        c.query(`SELECT COALESCE(SUM(stock_value_cost),0) cost,
-                        COALESCE(SUM(stock_value_retail),0) retail
-                   FROM v_stock_on_hand WHERE active`),
-        c.query(`SELECT name, on_hand, days_of_cover, sell_through_pct, stock_value_cost
-                   FROM v_product_velocity
-                  WHERE on_hand > 0 AND (days_of_cover IS NULL OR days_of_cover > 90)
-                  ORDER BY stock_value_cost DESC`),
-        c.query(`SELECT * FROM v_debtors`),
-        c.query(`SELECT * FROM bill WHERE paid_at IS NULL ORDER BY due_date`),
-        c.query(`SELECT * FROM v_shrinkage LIMIT 20`),
-      ]);
+      // A single connection can only run one query at a time; pg only warns
+      // about it today (via Promise.all) rather than failing, but that's not
+      // a guarantee. Run them one after another on this connection instead.
+      const pnl    = await c.query(`SELECT * FROM v_month_pnl LIMIT 13`);
+      const stock  = await c.query(`SELECT COALESCE(SUM(stock_value_cost),0) cost,
+                                            COALESCE(SUM(stock_value_retail),0) retail
+                                       FROM v_stock_on_hand WHERE active`);
+      const slow   = await c.query(`SELECT name, on_hand, days_of_cover, sell_through_pct, stock_value_cost
+                                       FROM v_product_velocity
+                                      WHERE on_hand > 0 AND (days_of_cover IS NULL OR days_of_cover > 90)
+                                      ORDER BY stock_value_cost DESC`);
+      const debt   = await c.query(`SELECT * FROM v_debtors`);
+      const bills  = await c.query(`SELECT * FROM bill WHERE paid_at IS NULL ORDER BY due_date`);
+      const shrink = await c.query(`SELECT * FROM v_shrinkage LIMIT 20`);
       return {
         months: pnl.rows,
         stock: stock.rows[0],
