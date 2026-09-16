@@ -30,17 +30,13 @@ jobs:
           node-version: '20'
 
       - name: Install dependencies
-        run: |
-          cd backend
-          npm ci
+        run: npm ci
 
       - name: Run migrations
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
           PGSSL: ''
-        run: |
-          cd backend
-          node migrate.mjs --reset
+        run: node migrate.mjs --reset
 
       - name: Start server
         env:
@@ -49,7 +45,6 @@ jobs:
           PGSSL: ''
           PORT: 3000
         run: |
-          cd backend
           nohup node server.js > server.log 2>&1 &
           # wait for health
           for i in {1..20}; do
@@ -58,5 +53,4 @@ jobs:
           done
 
       - name: Run smoke tests (PowerShell)
-        run: |
-          pwsh -Command "cd backend; pwsh ./test-api.ps1 -Api 'http://127.0.0.1:3000'"
+        run: pwsh ./test-api.ps1 -Api 'http://127.0.0.1:3000'
