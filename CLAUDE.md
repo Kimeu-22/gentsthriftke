@@ -1,0 +1,53 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+GentsThriftKe: a phone-first stock/sales system for a Nairobi men's clothing shop (and, since the multi-tenant migration, any number of shops). Fastify API + a single-file offline-capable phone UI + PostgreSQL doing the actual enforcement. This repo (`backend/`) is the git root — there is no separate frontend repo or build step.
+
+Live deployment: Render.com (auto-deploys on push to `main`) backed by Neon Postgres. See `README.dev.md` for where the database actually lives and how to reach it.
+
+## Commands
+
+```powershell
+npm install                 # install deps
+npm run dev                 # start with --watch, reads .env
+npm run start                # start once, reads .env
+node migrate.mjs --reset     # drop and recreate schema + gt_app role (run after editing any 0N_*.sql file)
+node migrate.mjs             # run migrations without dropping first
+npm run test:api             # pwsh ./test-api.ps1 — destructive smoke suite, see warning below
+npm run import:excel -- --file <path> --shop <shop-id> [--apply]   # reconcile a shop's spreadsheet into the DB
+```
+
+There is no unit test framework — correctness is verified by `test-api.ps1` (HTTP-level smoke tests against a running server) and `99_test.sql` (`npm run db:test`, exercises the SQL security model directly via psql). Both are all-or-nothing suites; there's no "run a single test" mode.
+
+**`test-api.ps1` is destructive** — it signs in as the seeded owner/attendant, records real sales, changes a real price, and delivers real stock. Never run it against a database with real shop data (this has happened before; see `README.dev.md`). It's safe to run against Neon only when pointed at a throwaway/dev database, or via CI where it runs against a disposable `postgres:15` service container.
+
+## Branch workflow
+
+Feature branch off `main` → push → open PR → wait for CI (`.github/workflows/ci.yml`) to go green → merge. Never commit straight to `main`. This Claude Code environment cannot complete GitHub's interactive auth, so pushing and merging are done by the user, not by Claude.
+
+## Architecture
+
+**The one idea that matters**: the API holds no permissions of its own. It connects to Postgres as `gt_app`, a role that owns nothing. On every request it opens a transaction, does `SET LOCAL app.staff_id = <caller>` and `SET LOCAL ROLE gt_owner|gt_attendant`, then runs the query and commits. `SET LOCAL` is transaction-scoped, so a pooled connection can never leak one person's privileges into the next request. Anything an attendant shouldn't be able to do is refused by Postgres itself (RLS policies, column grants, `SECURITY DEFINER` functions), not by an `if` in `server.js`. See the helper `asStaff()` near the top of `server.js` and the comment above it.
+
+**Multi-tenancy**: every business table carries a `shop_id`, auto-filled on insert by a `trg_set_shop_id` trigger that reads `current_shop()` (a `SECURITY DEFINER` function, needed because it queries `staff`, which itself has RLS — without `SECURITY DEFINER` this recurses). Views and `SECURITY DEFINER` stored procedures (`sp_record_sale`, `sp_void_sale`, `sp_receive_stock`, `fn_authenticate_staff`) bypass RLS by default because they're owned by the table owner — every one of them has an explicit `shop_id = current_shop()` filter or check hand-written into it. If you add a new view or `SECURITY DEFINER` function, it needs the same explicit filter; RLS alone will not protect it.
+
+**Data model**: append-only ledger (`stock_movement`) rather than a mutable `on_hand` counter; sales are immutable once recorded and can only be reversed via `sp_void_sale`, never edited or deleted; costing is weighted-average via `fn_avg_cost`. Shift cash reconciliation shows variance to owners only, never to the attendant who closed the shift.
+
+**SQL migration files run in numeric order** (`01_schema.sql` ... `10_auth_return_phone.sql`), applied by `migrate.mjs`. `01`–`04` are the original verified core (schema, business logic/procedures, RLS/security, seed data) — treat these as load-bearing and don't casually rewrite them. `05` onward are the multi-tenant migration layered on top. `99_test.sql` is a separate psql-only acceptance script, not part of the migration chain. When adding a new migration file, follow the `NN_description.sql` naming so `migrate.mjs`'s `isMigrationSql()` picks it up, and restate `SECURITY DEFINER SET search_path = public, pg_temp` explicitly on any function you `CREATE OR REPLACE` there (Postgres does not reliably preserve it otherwise across a replace).
+
+**`server.js`** is a single file: static routes for `/` (serves `gentsthrift.html`) and `/sync.js` (serves `public/sync.js`) so the phone UI and API share an origin (no CORS), then the route handlers, each wrapped in `asStaff()`. `toHttp()` maps Postgres error codes (`P0001`, `23505`, `23503`, `23514`, `42501`, ...) to HTTP statuses so a rule Postgres refuses surfaces as a real error message instead of a generic 500. `/debug/reset-owner` only exists when `DEBUG_SECRET` is set and only accepts localhost — must stay disabled in any real deployment.
+
+**Frontend (`gentsthrift.html` + `public/sync.js`)** is offline-first: `SyncClient` in `sync.js` keeps the catalogue and session in IndexedDB, queues operations (sales, stock movements, staff changes) in a durable outbox keyed by `client_uuid` for idempotent replay, and retries with backoff when connectivity returns. `gentsthrift.html` is intentionally a single file with inline `<style>`/`<script type="module">` — there's no bundler, so don't introduce one for a small change; add markup/CSS/JS directly in place, following the existing CSS-custom-property token pattern (`--ink`, `--green`, etc., themed for light/dark under `:root` / `@media (prefers-color-scheme: dark)` / `:root[data-theme="dark"]`).
+
+**HTTPS in local dev** is optional: `server.js` runs plain HTTP if `SSL_PFX_PATH`/`SSL_PFX_PASS` (or `SSL_KEY_PATH`/`SSL_CERT_PATH`) aren't set. When HTTPS is on, the public HTTPS port is `PORT` and there's an internal HTTP fallback on `HTTP_INTERNAL_PORT` (default `30001`) — useful when a client can't negotiate the self-signed dev cert.
+
+## Guardrails (from prior project history — still binding)
+
+- Don't replace the raw SQL model with an ORM; don't make the stock ledger anything but append-only; don't make sales mutable.
+- Don't expose cost prices or shift-variance figures to attendants — those are owner-only by design, enforced at the DB layer.
+- Don't add permissive CORS — same-origin serving is why there is none today.
+- Don't store credentials or connection strings in frontend code, commits, or chat; `DATABASE_URL` (`gt_app`, restricted) and `ADMIN_DATABASE_URL` (owner, DDL/import-excel only) are both real secrets and `server.js` must never use the admin one.
+- Before any destructive database change (reset, bulk update against Neon), ask first — Neon holds real shop data, not just dev fixtures.
