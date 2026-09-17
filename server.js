@@ -143,16 +143,25 @@ app.decorate('ownerOnly', async (req, reply) => {
 const attempts = new Map();
 function throttle(phone) {
   const now = Date.now();
-  const a = attempts.get(phone) || { n: 0, until: 0 };
+  const a = attempts.get(phone) || { n: 0, until: 0, last: now };
   if (a.until > now) return Math.ceil((a.until - now) / 1000);
   return 0;
 }
 function noteFailure(phone) {
-  const a = attempts.get(phone) || { n: 0, until: 0 };
+  const a = attempts.get(phone) || { n: 0, until: 0, last: 0 };
   a.n += 1;
+  a.last = Date.now();
   if (a.n >= 5) { a.until = Date.now() + 15 * 60_000; a.n = 0; }
   attempts.set(phone, a);
 }
+// A phone with no failed attempts for 30 minutes has nothing worth
+// remembering — the lockout window itself is only 15 minutes — so without
+// this, a phone number that's mistyped a few times and never retried (or a
+// bot trying random numbers) would sit in this Map forever.
+setInterval(() => {
+  const cutoff = Date.now() - 30 * 60_000;
+  for (const [phone, a] of attempts) if (a.last < cutoff) attempts.delete(phone);
+}, 30 * 60_000).unref();
 
 app.post('/auth/login', async (req, reply) => {
   const { phone, pin } = req.body || {};
