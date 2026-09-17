@@ -11,7 +11,8 @@
     "start": "node --env-file=.env server.js",
     "dev": "node --env-file=.env --watch server.js",
     "test:api": "pwsh ./test-api.ps1",
-    "import:excel": "node --env-file=.env import-excel.mjs"
+    "import:excel": "node --env-file=.env import-excel.mjs",
+    "backfill:sales-entry": "node --env-file=.env backfill-sales-entry.mjs"
   },
   "engines": {
     "node": ">=20.6"

@@ -87,3 +87,19 @@ npm run import:excel -- --file "C:\path\to\Their Inventory.xlsx" `
   --new-shop "Their Shop Name" --owner-name "Owner Name" `
   --owner-phone "2547..." --owner-pin "1234" --apply
 ```
+
+## Backfilling sales made in Excel before a shop switched to the app
+
+If a shop kept using its spreadsheet's "Sales Entry" tab for a while after `import-excel.mjs` had already reconciled its stock counts, those sales exist in the spreadsheet but never became `sale` records — the dashboard won't show that revenue/profit even though the stock counts already reflect it (since Inventory's "Qty In Stock" is itself calculated from Sales Entry).
+
+`backfill-sales-entry.mjs` records those sales (with real per-item costs and any genuine partial payments, so debtors show up correctly) **without touching stock** — the reconciliation already accounted for it. Give it a `--since` date matching whenever `import-excel.mjs` was last run for that shop, so it only picks up sales after that point:
+
+```powershell
+# Preview first
+npm run backfill:sales-entry -- --file "C:\path\to\Updated Inventory.xlsx" --shop <shop-id> --since 2026-09-01
+
+# Then commit
+npm run backfill:sales-entry -- --file "C:\path\to\Updated Inventory.xlsx" --shop <shop-id> --since 2026-09-01 --apply
+```
+
+Safe to re-run — an order already backfilled (matched by shop + date + customer) is skipped, not duplicated.
