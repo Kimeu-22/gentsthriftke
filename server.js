@@ -98,6 +98,7 @@ function toHttp(err) {
     case '23503': return { status: 400, message: 'Unknown reference' };    // fk
     case '23514': return { status: 400, message: err.message };            // check
     case '42501': return { status: 403, message: 'Not allowed for your role' };
+    case '22P02': return { status: 400, message: 'That ID is not valid' };  // bad uuid literal
     default:      return { status: 500, message: 'Something went wrong' };
   }
 }
