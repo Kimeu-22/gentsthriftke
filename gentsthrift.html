@@ -155,6 +155,9 @@
     let currentTab = 'sell';
     let shiftOpen = false;
     let search = '';
+    let customerName = '';
+    let amountReceived = 0;
+    let amountReceivedTotal = null;  // total amountReceived was last synced against
     let noticeTimer;
 
     function toast(message) {
@@ -278,6 +281,8 @@
     function renderSell() {
       const cartItems = [...cart.values()];
       const total = cartItems.reduce((sum, line) => sum + line.qty * Number(line.sell_price), 0);
+      if (amountReceivedTotal !== total) { amountReceived = total; amountReceivedTotal = total; }
+      const balance = Math.max(0, total - Number(amountReceived));
       $('#view').innerHTML = `
         <div class="layout">
           <section class="card">
@@ -296,12 +301,16 @@
                 <div class="qty"><button data-minus="${line.product_id}">−</button><b>${line.qty}</b><button data-plus="${line.product_id}">+</button></div>
                 <b>${money(line.qty * line.sell_price)}</b></div>`).join('') || '<div class="empty">Tap an item to add it.</div>'}</div>
             <div class="total"><span>Total</span><span>${money(total)}</span></div>
-            <label>Customer (optional)<input id="customer" placeholder="Name"></label>
+            <label>Amount received (KES)<input id="amount-received" type="number" min="0" step="0.01" value="${amountReceived}"></label>
+            ${balance > 0 ? `<div class="muted">Balance owed: ${money(balance)}</div>` : ''}
+            <label>Customer ${balance > 0 ? '(required for a sale on credit)' : '(optional)'}<input id="customer" placeholder="Name" value="${escapeHtml(customerName)}"></label>
             <label>Payment<select id="method"><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="bank">Bank</option></select></label>
             <button id="complete-sale" class="btn full" ${cartItems.length ? '' : 'disabled'}>Complete sale · ${money(total)}</button>
           </aside>
         </div>`;
       $('#search').oninput = event => { search = event.target.value; renderSell(); };
+      $('#amount-received').oninput = event => { amountReceived = event.target.value; renderSell(); };
+      $('#customer').oninput = event => { customerName = event.target.value; renderSell(); };
       $('#view').querySelectorAll('[data-product]').forEach(button => button.onclick = () => addToCart(button.dataset.product));
       $('#view').querySelectorAll('[data-plus]').forEach(button => button.onclick = () => changeQty(button.dataset.plus, 1));
       $('#view').querySelectorAll('[data-minus]').forEach(button => button.onclick = () => changeQty(button.dataset.minus, -1));
@@ -330,11 +339,17 @@
       if (!lines.length) return;
       const total = lines.reduce((sum, line) => sum + line.qty * Number(line.sell_price), 0);
       const method = $('#method').value;
+      const received = Number($('#amount-received').value);
+      if (!Number.isFinite(received) || received < 0) return toast('Enter a valid amount received.');
+      if (received > total) return toast('Amount received cannot exceed the total.');
+      const name = customerName.trim() || null;
+      if (received < total && !name) return toast('Enter a customer name for a sale on credit.');
+      const payments = received > 0 ? [{ client_uuid: makeUuid(), method, amount: received }] : [];
       const operation = {
         type: 'sale',
         lines: lines.map(line => ({ product_id: line.product_id, qty: line.qty, unit_price: Number(line.sell_price) })),
-        payments: [{ client_uuid: makeUuid(), method, amount: total }],
-        customer_name: $('#customer').value.trim() || null,
+        payments,
+        customer_name: name,
         occurred_at: new Date().toISOString(),
       };
       await sync.queue(operation);
@@ -343,6 +358,9 @@
         return sold ? { ...product, on_hand: Math.max(0, Number(product.on_hand) - sold.qty) } : product;
       });
       cart.clear();
+      customerName = '';
+      amountReceived = 0;
+      amountReceivedTotal = null;
       toast(navigator.onLine ? 'Sale queued and syncing.' : 'Sale saved on this phone. It will sync when you are online.');
       renderSell();
     }
