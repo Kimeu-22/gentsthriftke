@@ -88,6 +88,8 @@ async function asStaff(staff, fn) {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PHONE_RE = /^\+?[0-9]{9,15}$/;
+const PIN_RE = /^[0-9]{4,6}$/;
 
 /* Postgres tells us plainly when a rule was broken; pass that through rather
  * than inventing a generic 500 that hides what actually happened. */
@@ -195,7 +197,7 @@ app.post('/auth/update-profile', { preHandler: [app.auth] }, withErrors(async (r
   const name = req.body?.name != null ? String(req.body.name).trim() : null;
   const phone = req.body?.phone != null ? String(req.body.phone).trim() : null;
   if (name === '') return reply.code(400).send({ error: 'Name cannot be blank' });
-  if (phone !== null && !/^\+?[0-9]{9,15}$/.test(phone)) return reply.code(400).send({ error: 'Enter a valid phone number' });
+  if (phone !== null && !PHONE_RE.test(phone)) return reply.code(400).send({ error: 'Enter a valid phone number' });
   if (name === null && phone === null) return reply.code(400).send({ error: 'Nothing to update' });
   return await asStaff(req.staff, async c => {
     const { rows } = await c.query(
@@ -212,7 +214,7 @@ app.post('/auth/update-profile', { preHandler: [app.auth] }, withErrors(async (r
 app.post('/auth/change-pin', { preHandler: [app.auth] }, withErrors(async (req, reply) => {
   const current = String(req.body?.current_pin || '');
   const next = String(req.body?.new_pin || '');
-  if (!/^[0-9]{4,6}$/.test(next)) return reply.code(400).send({ error: 'New PIN must be 4 to 6 digits' });
+  if (!PIN_RE.test(next)) return reply.code(400).send({ error: 'New PIN must be 4 to 6 digits' });
   return await asStaff(req.staff, async c => {
     const { rows } = await c.query(
       `UPDATE staff SET pin_hash = crypt($2, gen_salt('bf'))
@@ -287,8 +289,8 @@ app.post('/staff', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (
   const phone = (req.body?.phone || '').trim();
   const pin = String(req.body?.pin || '');
   if (!name) return reply.code(400).send({ error: 'Name is required' });
-  if (!/^\+?[0-9]{9,15}$/.test(phone)) return reply.code(400).send({ error: 'Enter a valid phone number' });
-  if (!/^[0-9]{4,6}$/.test(pin)) return reply.code(400).send({ error: 'PIN must be 4 to 6 digits' });
+  if (!PHONE_RE.test(phone)) return reply.code(400).send({ error: 'Enter a valid phone number' });
+  if (!PIN_RE.test(pin)) return reply.code(400).send({ error: 'PIN must be 4 to 6 digits' });
   return await asStaff(req.staff, async c => {
     const { rows } = await c.query(
       `INSERT INTO staff (name, phone, role, pin_hash)
@@ -301,7 +303,7 @@ app.post('/staff', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (
 
 app.post('/staff/:id/reset-pin', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const pin = String(req.body?.pin || '');
-  if (!/^[0-9]{4,6}$/.test(pin)) return reply.code(400).send({ error: 'PIN must be 4 to 6 digits' });
+  if (!PIN_RE.test(pin)) return reply.code(400).send({ error: 'PIN must be 4 to 6 digits' });
   return await asStaff(req.staff, async c => {
     const { rows } = await c.query(
       `UPDATE staff SET pin_hash = crypt($2, gen_salt('bf'))
@@ -328,7 +330,7 @@ app.patch('/staff/:id', { preHandler: [app.auth, app.ownerOnly] }, withErrors(as
   const name = req.body?.name != null ? String(req.body.name).trim() : null;
   const phone = req.body?.phone != null ? String(req.body.phone).trim() : null;
   if (name === '' ) return reply.code(400).send({ error: 'Name cannot be blank' });
-  if (phone !== null && !/^\+?[0-9]{9,15}$/.test(phone)) return reply.code(400).send({ error: 'Enter a valid phone number' });
+  if (phone !== null && !PHONE_RE.test(phone)) return reply.code(400).send({ error: 'Enter a valid phone number' });
   if (name === null && phone === null) return reply.code(400).send({ error: 'Nothing to update' });
   return await asStaff(req.staff, async c => {
     const { rows } = await c.query(
