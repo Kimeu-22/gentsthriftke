@@ -153,6 +153,7 @@
     let products = [];
     let cart = new Map();
     let currentTab = 'sell';
+    let shiftOpen = false;
     let search = '';
     let noticeTimer;
 
@@ -350,7 +351,9 @@
       const role = sync.session?.staff?.role;
       $('#view').innerHTML = `
         <section class="card">
-          <div class="toolbar"><div><div class="eyebrow">Stock ledger</div><h2>What is on the shelf</h2></div><button id="close-shift" class="btn secondary">Close shift</button></div>
+          <div class="toolbar"><div><div class="eyebrow">Stock ledger</div><h2>What is on the shelf</h2></div>${shiftOpen
+            ? '<button id="close-shift" class="btn secondary">Close shift</button>'
+            : '<button id="open-shift" class="btn secondary">Open shift</button>'}</div>
           <div class="table-wrap"><table><thead><tr><th>Item</th><th>Category</th><th>On hand</th><th>Status</th>${role === 'owner' ? '<th>Cost</th>' : ''}</tr></thead><tbody>
           ${products.map(product => `<tr><td><strong>${escapeHtml(product.name)}</strong></td><td>${escapeHtml(product.category)}</td><td>${product.on_hand}</td><td>${escapeHtml(product.stock_status)}</td>${role === 'owner' ? `<td>${money(product.avg_cost)}</td>` : ''}</tr>`).join('')}</tbody></table></div>
         </section>
@@ -368,7 +371,7 @@
           <input id="new-product-qty" type="number" min="0" placeholder="Opening quantity (optional)">
           <input id="new-product-cost" type="number" min="0" step="0.01" placeholder="Unit cost (if adding stock)">
           <button id="add-product" class="btn">Add product</button></div></section>` : ''}`;
-      $('#close-shift').onclick = closeShift;
+      if (shiftOpen) $('#close-shift').onclick = closeShift; else $('#open-shift').onclick = openShiftFromStock;
       if (role === 'owner') $('#record-movement').onclick = recordMovement;
       if (role === 'owner') $('#add-product').onclick = addNewProduct;
     }
@@ -413,8 +416,23 @@
     async function closeShift() {
       const counted = await askForAmount('Counted cash (KES). Expected cash is hidden from attendants.');
       if (counted === null) return;
-      try { await sync.closeShift(counted); toast('Shift closed.'); }
-      catch (error) { toast(error.message); }
+      try {
+        await sync.closeShift(counted);
+        shiftOpen = false;
+        toast('Shift closed.');
+        renderStock();
+      } catch (error) { toast(error.message); }
+    }
+
+    async function openShiftFromStock() {
+      const opening = await askForAmount('Opening float in KES (leave blank for zero). This starts a new shift.');
+      if (opening === null) return;
+      try {
+        await sync.openShift(opening || 0);
+        shiftOpen = true;
+        toast('Shift opened.');
+        renderStock();
+      } catch (error) { toast(error.message); }
     }
 
     async function renderMoney() {
@@ -565,10 +583,11 @@
         await sync.login($('#phone').value, $('#pin').value);
         products = await sync.getCatalogue();
         showApp();
-        if (!(await sync.hasOpenShift())) {
+        shiftOpen = await sync.hasOpenShift();
+        if (!shiftOpen) {
           const opening = await askForAmount('Opening float in KES (leave blank for zero). This starts your shift for the day.');
           if (opening !== null) {
-            try { await sync.openShift(opening || 0); } catch (error) { toast(error.message); }
+            try { await sync.openShift(opening || 0); shiftOpen = true; } catch (error) { toast(error.message); }
           }
         }
       } catch (error) {
@@ -612,6 +631,7 @@
     await sync.init();
     if (sync.session) {
       products = await sync.getCatalogue();
+      shiftOpen = await sync.hasOpenShift();
       showApp();
     } else {
       showLogin();
