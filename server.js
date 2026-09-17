@@ -102,6 +102,24 @@ function toHttp(err) {
   }
 }
 
+/* Every route below does the same thing on failure: convert a Postgres error
+ * (or a hand-thrown one with a matching .code) into an HTTP status/message via
+ * toHttp(), log it, and reply. `overrides` lets a route give a friendlier,
+ * resource-specific message for one error code (e.g. a duplicate phone
+ * number) without repeating the try/catch boilerplate to do it. */
+function withErrors(fn, overrides = {}) {
+  return async (req, reply) => {
+    try {
+      return await fn(req, reply);
+    } catch (e) {
+      if (overrides[e.code]) return reply.code(409).send({ error: overrides[e.code] });
+      const h = toHttp(e);
+      req.log.error(e);
+      return reply.code(h.status).send({ error: h.message });
+    }
+  };
+}
+
 /* -------------------------------------------------------------- auth */
 
 app.decorate('auth', async (req, reply) => {
@@ -162,95 +180,81 @@ app.post('/auth/login', async (req, reply) => {
 
 // Self-service: update my own name/phone. Requires the current PIN, same as
 // changing it, since the phone number is also the login identifier.
-app.post('/auth/update-profile', { preHandler: [app.auth] }, async (req, reply) => {
+app.post('/auth/update-profile', { preHandler: [app.auth] }, withErrors(async (req, reply) => {
   const current = String(req.body?.current_pin || '');
   const name = req.body?.name != null ? String(req.body.name).trim() : null;
   const phone = req.body?.phone != null ? String(req.body.phone).trim() : null;
   if (name === '') return reply.code(400).send({ error: 'Name cannot be blank' });
   if (phone !== null && !/^\+?[0-9]{9,15}$/.test(phone)) return reply.code(400).send({ error: 'Enter a valid phone number' });
   if (name === null && phone === null) return reply.code(400).send({ error: 'Nothing to update' });
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `UPDATE staff SET name = COALESCE($2, name), phone = COALESCE($3, phone)
-          WHERE id = $1 AND pin_hash = crypt($4, pin_hash)
-          RETURNING id, name, phone, role`,
-        [req.staff.id, name, phone, current]);
-      if (!rows.length) throw Object.assign(new Error('Current PIN is incorrect'), { code: 'P0001' });
-      return rows[0];
-    });
-  } catch (e) {
-    if (e.code === '23505') return reply.code(409).send({ error: 'That phone number is already registered' });
-    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
-  }
-});
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `UPDATE staff SET name = COALESCE($2, name), phone = COALESCE($3, phone)
+        WHERE id = $1 AND pin_hash = crypt($4, pin_hash)
+        RETURNING id, name, phone, role`,
+      [req.staff.id, name, phone, current]);
+    if (!rows.length) throw Object.assign(new Error('Current PIN is incorrect'), { code: 'P0001' });
+    return rows[0];
+  });
+}, { '23505': 'That phone number is already registered' }));
 
 // Self-service: change my own PIN. Works for owner and attendant alike.
-app.post('/auth/change-pin', { preHandler: [app.auth] }, async (req, reply) => {
+app.post('/auth/change-pin', { preHandler: [app.auth] }, withErrors(async (req, reply) => {
   const current = String(req.body?.current_pin || '');
   const next = String(req.body?.new_pin || '');
   if (!/^[0-9]{4,6}$/.test(next)) return reply.code(400).send({ error: 'New PIN must be 4 to 6 digits' });
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `UPDATE staff SET pin_hash = crypt($2, gen_salt('bf'))
-          WHERE id = $1 AND pin_hash = crypt($3, pin_hash) RETURNING id`,
-        [req.staff.id, next, current]);
-      if (!rows.length) throw Object.assign(new Error('Current PIN is incorrect'), { code: 'P0001' });
-      return { changed: true };
-    });
-  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
-});
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `UPDATE staff SET pin_hash = crypt($2, gen_salt('bf'))
+        WHERE id = $1 AND pin_hash = crypt($3, pin_hash) RETURNING id`,
+      [req.staff.id, next, current]);
+    if (!rows.length) throw Object.assign(new Error('Current PIN is incorrect'), { code: 'P0001' });
+    return { changed: true };
+  });
+}));
 
 /* -------------------------------------------------------------- catalogue */
 
 // Everyone gets this. The attendant's version simply has no cost column,
 // because the view they are allowed to read does not contain one.
-app.get('/catalogue', { preHandler: [app.auth] }, async (req, reply) => {
-  try {
-    return await asStaff(req.staff, async c => {
-      const q = req.staff.role === 'owner'
-        ? `SELECT product_id, name, category, sell_price, on_hand, stock_status,
-                  avg_cost, stock_value_cost
-             FROM v_stock_on_hand WHERE active ORDER BY name`
-        : `SELECT product_id, name, category, sell_price, on_hand, stock_status
-             FROM v_catalogue_public ORDER BY name`;
-      return { products: (await c.query(q)).rows };
-    });
-  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
-});
+app.get('/catalogue', { preHandler: [app.auth] }, withErrors(async (req, reply) => {
+  return await asStaff(req.staff, async c => {
+    const q = req.staff.role === 'owner'
+      ? `SELECT product_id, name, category, sell_price, on_hand, stock_status,
+                avg_cost, stock_value_cost
+           FROM v_stock_on_hand WHERE active ORDER BY name`
+      : `SELECT product_id, name, category, sell_price, on_hand, stock_status
+           FROM v_catalogue_public ORDER BY name`;
+    return { products: (await c.query(q)).rows };
+  });
+}));
 
-app.post('/products', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+app.post('/products', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const name = (req.body?.name || '').trim();
   const price = Number(req.body?.sell_price);
   const reorder = req.body?.reorder_level != null ? Number(req.body.reorder_level) : null;
   if (!name) return reply.code(400).send({ error: 'Name is required' });
   if (!Number.isFinite(price) || price < 0) return reply.code(400).send({ error: 'Enter a valid sell price' });
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `INSERT INTO product (name, category, sell_price, reorder_level)
-         VALUES ($1,$2,$3,COALESCE($4,2)) RETURNING id, name, category, sell_price, reorder_level`,
-        [name, (req.body?.category || 'Other').trim(), price, Number.isFinite(reorder) ? reorder : null]);
-      const product = rows[0];
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `INSERT INTO product (name, category, sell_price, reorder_level)
+       VALUES ($1,$2,$3,COALESCE($4,2)) RETURNING id, name, category, sell_price, reorder_level`,
+      [name, (req.body?.category || 'Other').trim(), price, Number.isFinite(reorder) ? reorder : null]);
+    const product = rows[0];
 
-      const qty = Number(req.body?.opening_qty);
-      if (Number.isFinite(qty) && qty > 0) {
-        const cost = Number(req.body?.unit_cost);
-        if (!Number.isFinite(cost) || cost < 0) {
-          throw Object.assign(new Error('Enter a valid unit cost for opening stock'), { code: '23514' });
-        }
-        await c.query(
-          `SELECT sp_receive_stock(gen_random_uuid(), $1, $2, $3, $4, now(), 'Opening stock')`,
-          [product.id, qty, cost, req.staff.id]);
+    const qty = Number(req.body?.opening_qty);
+    if (Number.isFinite(qty) && qty > 0) {
+      const cost = Number(req.body?.unit_cost);
+      if (!Number.isFinite(cost) || cost < 0) {
+        throw Object.assign(new Error('Enter a valid unit cost for opening stock'), { code: '23514' });
       }
-      return product;
-    });
-  } catch (e) {
-    if (e.code === '23505') return reply.code(409).send({ error: 'A product with that name already exists' });
-    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
-  }
-});
+      await c.query(
+        `SELECT sp_receive_stock(gen_random_uuid(), $1, $2, $3, $4, now(), 'Opening stock')`,
+        [product.id, qty, cost, req.staff.id]);
+    }
+    return product;
+  });
+}, { '23505': 'A product with that name already exists' }));
 
 /* -------------------------------------------------------------- team
  *
@@ -260,105 +264,84 @@ app.post('/products', { preHandler: [app.auth, app.ownerOnly] }, async (req, rep
  * whose mistake could leak or edit another shop's team.
  */
 
-app.get('/staff', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
-  try {
-    return await asStaff(req.staff, async c => ({
-      staff: (await c.query(
-        `SELECT id, name, phone, active, created_at FROM staff
-          WHERE role = 'attendant' ORDER BY name`)).rows,
-    }));
-  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
-});
+app.get('/staff', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  return await asStaff(req.staff, async c => ({
+    staff: (await c.query(
+      `SELECT id, name, phone, active, created_at FROM staff
+        WHERE role = 'attendant' ORDER BY name`)).rows,
+  }));
+}));
 
-app.post('/staff', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+app.post('/staff', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const name = (req.body?.name || '').trim();
   const phone = (req.body?.phone || '').trim();
   const pin = String(req.body?.pin || '');
   if (!name) return reply.code(400).send({ error: 'Name is required' });
   if (!/^\+?[0-9]{9,15}$/.test(phone)) return reply.code(400).send({ error: 'Enter a valid phone number' });
   if (!/^[0-9]{4,6}$/.test(pin)) return reply.code(400).send({ error: 'PIN must be 4 to 6 digits' });
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `INSERT INTO staff (name, phone, role, pin_hash)
-         VALUES ($1,$2,'attendant',crypt($3, gen_salt('bf')))
-         RETURNING id, name, phone, active, created_at`,
-        [name, phone, pin]);
-      return rows[0];
-    });
-  } catch (e) {
-    if (e.code === '23505') return reply.code(409).send({ error: 'That phone number is already registered' });
-    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
-  }
-});
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `INSERT INTO staff (name, phone, role, pin_hash)
+       VALUES ($1,$2,'attendant',crypt($3, gen_salt('bf')))
+       RETURNING id, name, phone, active, created_at`,
+      [name, phone, pin]);
+    return rows[0];
+  });
+}, { '23505': 'That phone number is already registered' }));
 
-app.post('/staff/:id/reset-pin', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+app.post('/staff/:id/reset-pin', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const pin = String(req.body?.pin || '');
   if (!/^[0-9]{4,6}$/.test(pin)) return reply.code(400).send({ error: 'PIN must be 4 to 6 digits' });
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `UPDATE staff SET pin_hash = crypt($2, gen_salt('bf'))
-          WHERE id = $1 AND role = 'attendant' RETURNING id, name`,
-        [req.params.id, pin]);
-      if (!rows.length) return reply.code(404).send({ error: 'No such attendant' });
-      return { reset: true, staff: rows[0] };
-    });
-  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
-});
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `UPDATE staff SET pin_hash = crypt($2, gen_salt('bf'))
+        WHERE id = $1 AND role = 'attendant' RETURNING id, name`,
+      [req.params.id, pin]);
+    if (!rows.length) return reply.code(404).send({ error: 'No such attendant' });
+    return { reset: true, staff: rows[0] };
+  });
+}));
 
-app.patch('/staff/:id/active', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+app.patch('/staff/:id/active', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const active = !!req.body?.active;
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `UPDATE staff SET active = $2 WHERE id = $1 AND role = 'attendant'
-         RETURNING id, name, active`,
-        [req.params.id, active]);
-      if (!rows.length) return reply.code(404).send({ error: 'No such attendant' });
-      return rows[0];
-    });
-  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
-});
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `UPDATE staff SET active = $2 WHERE id = $1 AND role = 'attendant'
+       RETURNING id, name, active`,
+      [req.params.id, active]);
+    if (!rows.length) return reply.code(404).send({ error: 'No such attendant' });
+    return rows[0];
+  });
+}));
 
-app.patch('/staff/:id', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+app.patch('/staff/:id', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const name = req.body?.name != null ? String(req.body.name).trim() : null;
   const phone = req.body?.phone != null ? String(req.body.phone).trim() : null;
   if (name === '' ) return reply.code(400).send({ error: 'Name cannot be blank' });
   if (phone !== null && !/^\+?[0-9]{9,15}$/.test(phone)) return reply.code(400).send({ error: 'Enter a valid phone number' });
   if (name === null && phone === null) return reply.code(400).send({ error: 'Nothing to update' });
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `UPDATE staff SET name = COALESCE($2, name), phone = COALESCE($3, phone)
-          WHERE id = $1 AND role = 'attendant'
-          RETURNING id, name, phone, active`,
-        [req.params.id, name, phone]);
-      if (!rows.length) return reply.code(404).send({ error: 'No such attendant' });
-      return rows[0];
-    });
-  } catch (e) {
-    if (e.code === '23505') return reply.code(409).send({ error: 'That phone number is already registered' });
-    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
-  }
-});
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `UPDATE staff SET name = COALESCE($2, name), phone = COALESCE($3, phone)
+        WHERE id = $1 AND role = 'attendant'
+        RETURNING id, name, phone, active`,
+      [req.params.id, name, phone]);
+    if (!rows.length) return reply.code(404).send({ error: 'No such attendant' });
+    return rows[0];
+  });
+}, { '23505': 'That phone number is already registered' }));
 
-app.delete('/staff/:id', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `DELETE FROM staff WHERE id = $1 AND role = 'attendant' RETURNING id`,
-        [req.params.id]);
-      if (!rows.length) return reply.code(404).send({ error: 'No such attendant' });
-      return { deleted: true };
-    });
-  } catch (e) {
-    // Sales, shifts or stock movements already reference this attendant — the
-    // foreign keys refuse to let their history be orphaned. Deactivate instead.
-    if (e.code === '23503') return reply.code(409).send({ error: 'This attendant has recorded activity and cannot be deleted. Deactivate them instead.' });
-    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
-  }
-});
+app.delete('/staff/:id', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `DELETE FROM staff WHERE id = $1 AND role = 'attendant' RETURNING id`,
+      [req.params.id]);
+    if (!rows.length) return reply.code(404).send({ error: 'No such attendant' });
+    return { deleted: true };
+  });
+  // Sales, shifts or stock movements already reference this attendant — the
+  // foreign keys refuse to let their history be orphaned. Deactivate instead.
+}, { '23503': 'This attendant has recorded activity and cannot be deleted. Deactivate them instead.' }));
 
 /* -------------------------------------------------------------- sync
  *
@@ -435,148 +418,124 @@ app.post('/sync', { preHandler: [app.auth] }, async (req, reply) => {
 
 /* -------------------------------------------------------------- shifts */
 
-app.post('/shifts/open', { preHandler: [app.auth] }, async (req, reply) => {
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `INSERT INTO shift (staff_id, opening_float) VALUES ($1,$2) RETURNING id, opened_at`,
-        [req.staff.id, req.body?.opening_float ?? 0]);
-      return rows[0];
-    });
-  } catch (e) {
-    if (e.code === '23505') return reply.code(409).send({ error: 'You already have a shift open' });
-    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
-  }
-});
+app.post('/shifts/open', { preHandler: [app.auth] }, withErrors(async (req, reply) => {
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `INSERT INTO shift (staff_id, opening_float) VALUES ($1,$2) RETURNING id, opened_at`,
+      [req.staff.id, req.body?.opening_float ?? 0]);
+    return rows[0];
+  });
+}, { '23505': 'You already have a shift open' }));
 
 // The attendant closes with a counted number and is told nothing about the
 // variance. The owner sees it. That asymmetry is the whole point: a count you
 // can adjust until it matches is not a count.
-app.post('/shifts/close', { preHandler: [app.auth] }, async (req, reply) => {
+app.post('/shifts/close', { preHandler: [app.auth] }, withErrors(async (req, reply) => {
   const counted = Number(req.body?.counted_cash);
   if (!Number.isFinite(counted) || counted < 0) {
     return reply.code(400).send({ error: 'Enter the cash you counted' });
   }
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `UPDATE shift SET closed_at = now(), counted_cash = $2, close_note = $3
-          WHERE staff_id = $1 AND closed_at IS NULL RETURNING id`,
-        [req.staff.id, counted, req.body?.note || null]);
-      if (!rows.length) throw Object.assign(new Error('No shift is open'), { code: 'P0001' });
-      return { closed: true, shift_id: rows[0].id };
-    });
-  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
-});
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `UPDATE shift SET closed_at = now(), counted_cash = $2, close_note = $3
+        WHERE staff_id = $1 AND closed_at IS NULL RETURNING id`,
+      [req.staff.id, counted, req.body?.note || null]);
+    if (!rows.length) throw Object.assign(new Error('No shift is open'), { code: 'P0001' });
+    return { closed: true, shift_id: rows[0].id };
+  });
+}));
 
 // Lets the phone check "do I already have a shift open?" before nagging for
 // an opening float on every login.
-app.get('/shifts/current', { preHandler: [app.auth] }, async (req, reply) => {
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `SELECT id, opened_at, opening_float FROM shift
-          WHERE staff_id = $1 AND closed_at IS NULL`,
-        [req.staff.id]);
-      return { open: rows.length > 0, shift: rows[0] || null };
-    });
-  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
-});
+app.get('/shifts/current', { preHandler: [app.auth] }, withErrors(async (req, reply) => {
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `SELECT id, opened_at, opening_float FROM shift
+        WHERE staff_id = $1 AND closed_at IS NULL`,
+      [req.staff.id]);
+    return { open: rows.length > 0, shift: rows[0] || null };
+  });
+}));
 
-app.get('/shifts', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
-  try {
-    return await asStaff(req.staff, async c => ({
-      shifts: (await c.query(
-        `SELECT * FROM v_shift_reconciliation ORDER BY opened_at DESC LIMIT 60`)).rows,
-    }));
-  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
-});
+app.get('/shifts', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  return await asStaff(req.staff, async c => ({
+    shifts: (await c.query(
+      `SELECT * FROM v_shift_reconciliation ORDER BY opened_at DESC LIMIT 60`)).rows,
+  }));
+}));
 
 /* -------------------------------------------------------------- owner reads */
 
-app.get('/dashboard', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
-  try {
-    return await asStaff(req.staff, async c => {
-      // A single connection can only run one query at a time; pg only warns
-      // about it today (via Promise.all) rather than failing, but that's not
-      // a guarantee. Run them one after another on this connection instead.
-      const pnl    = await c.query(`SELECT * FROM v_month_pnl LIMIT 13`);
-      const stock  = await c.query(`SELECT COALESCE(SUM(stock_value_cost),0) cost,
-                                            COALESCE(SUM(stock_value_retail),0) retail
-                                       FROM v_stock_on_hand WHERE active`);
-      const slow   = await c.query(`SELECT name, on_hand, days_of_cover, sell_through_pct, stock_value_cost
-                                       FROM v_product_velocity
-                                      WHERE on_hand > 0 AND (days_of_cover IS NULL OR days_of_cover > 90)
-                                      ORDER BY stock_value_cost DESC`);
-      const debt   = await c.query(`SELECT * FROM v_debtors`);
-      const bills  = await c.query(`SELECT * FROM bill WHERE paid_at IS NULL ORDER BY due_date`);
-      const shrink = await c.query(`SELECT * FROM v_shrinkage LIMIT 20`);
-      return {
-        months: pnl.rows,
-        stock: stock.rows[0],
-        slow_movers: slow.rows,
-        capital_stuck: slow.rows.reduce((t, r) => t + Number(r.stock_value_cost), 0),
-        debtors: debt.rows,
-        unpaid_bills: bills.rows,
-        shrinkage: shrink.rows,
-      };
-    });
-  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
-});
+app.get('/dashboard', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  return await asStaff(req.staff, async c => {
+    // A single connection can only run one query at a time; pg only warns
+    // about it today (via Promise.all) rather than failing, but that's not
+    // a guarantee. Run them one after another on this connection instead.
+    const pnl    = await c.query(`SELECT * FROM v_month_pnl LIMIT 13`);
+    const stock  = await c.query(`SELECT COALESCE(SUM(stock_value_cost),0) cost,
+                                          COALESCE(SUM(stock_value_retail),0) retail
+                                     FROM v_stock_on_hand WHERE active`);
+    const slow   = await c.query(`SELECT name, on_hand, days_of_cover, sell_through_pct, stock_value_cost
+                                     FROM v_product_velocity
+                                    WHERE on_hand > 0 AND (days_of_cover IS NULL OR days_of_cover > 90)
+                                    ORDER BY stock_value_cost DESC`);
+    const debt   = await c.query(`SELECT * FROM v_debtors`);
+    const bills  = await c.query(`SELECT * FROM bill WHERE paid_at IS NULL ORDER BY due_date`);
+    const shrink = await c.query(`SELECT * FROM v_shrinkage LIMIT 20`);
+    return {
+      months: pnl.rows,
+      stock: stock.rows[0],
+      slow_movers: slow.rows,
+      capital_stuck: slow.rows.reduce((t, r) => t + Number(r.stock_value_cost), 0),
+      debtors: debt.rows,
+      unpaid_bills: bills.rows,
+      shrinkage: shrink.rows,
+    };
+  });
+}));
 
-app.post('/sales/:id/void', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+app.post('/sales/:id/void', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const reason = (req.body?.reason || '').trim();
   if (!reason) return reply.code(400).send({ error: 'Say why it is being voided' });
-  try {
-    return await asStaff(req.staff, async c => {
-      await c.query(`SELECT sp_void_sale($1,$2,$3)`, [req.params.id, req.staff.id, reason]);
-      return { voided: true };
-    });
-  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
-});
+  return await asStaff(req.staff, async c => {
+    await c.query(`SELECT sp_void_sale($1,$2,$3)`, [req.params.id, req.staff.id, reason]);
+    return { voided: true };
+  });
+}));
 
-app.patch('/products/:id/price', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+app.patch('/products/:id/price', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const price = Number(req.body?.sell_price);
   if (!Number.isFinite(price) || price < 0) return reply.code(400).send({ error: 'Enter a valid price' });
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `UPDATE product SET sell_price=$2 WHERE id=$1 RETURNING id, name, sell_price`,
-        [req.params.id, price]);
-      if (!rows.length) return reply.code(404).send({ error: 'No such product' });
-      return rows[0];
-    });
-  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
-});
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `UPDATE product SET sell_price=$2 WHERE id=$1 RETURNING id, name, sell_price`,
+      [req.params.id, price]);
+    if (!rows.length) return reply.code(404).send({ error: 'No such product' });
+    return rows[0];
+  });
+}));
 
-app.post('/bills', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
+app.post('/bills', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const { name, amount, due_date } = req.body || {};
   if (!name || !due_date) return reply.code(400).send({ error: 'Name and due date are needed' });
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `INSERT INTO bill (period, name, amount, due_date)
-         VALUES (date_trunc('month',$3::date)::date,$1,$2,$3) RETURNING *`,
-        [name, amount ?? 0, due_date]);
-      return rows[0];
-    });
-  } catch (e) {
-    if (e.code === '23505') return reply.code(409).send({ error: 'That bill is already recorded for the month' });
-    const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message });
-  }
-});
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `INSERT INTO bill (period, name, amount, due_date)
+       VALUES (date_trunc('month',$3::date)::date,$1,$2,$3) RETURNING *`,
+      [name, amount ?? 0, due_date]);
+    return rows[0];
+  });
+}, { '23505': 'That bill is already recorded for the month' }));
 
-app.post('/bills/:id/paid', { preHandler: [app.auth, app.ownerOnly] }, async (req, reply) => {
-  try {
-    return await asStaff(req.staff, async c => {
-      const { rows } = await c.query(
-        `UPDATE bill SET paid_at = now(), paid_by = $2 WHERE id = $1 AND paid_at IS NULL
-         RETURNING id, name, amount`, [req.params.id, req.staff.id]);
-      if (!rows.length) return reply.code(409).send({ error: 'Already marked paid' });
-      return rows[0];
-    });
-  } catch (e) { const h = toHttp(e); req.log.error(e); return reply.code(h.status).send({ error: h.message }); }
-});
+app.post('/bills/:id/paid', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `UPDATE bill SET paid_at = now(), paid_by = $2 WHERE id = $1 AND paid_at IS NULL
+       RETURNING id, name, amount`, [req.params.id, req.staff.id]);
+    if (!rows.length) return reply.code(409).send({ error: 'Already marked paid' });
+    return rows[0];
+  });
+}));
 
 app.get('/health', async () => {
   await pool.query('SELECT 1');
