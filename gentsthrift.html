@@ -458,8 +458,9 @@
       try {
         const dashboard = await sync.dashboard();
         const latest = dashboard.months?.[0] || {};
+        const totalOwed = (dashboard.debtors || []).reduce((sum, row) => sum + Number(row.balance), 0);
         $('#view').innerHTML = `<section class="card"><div class="eyebrow">Owner only</div><h2>Money</h2><div class="metric-grid">
-          <div class="metric">Latest sales<b>${money(latest.sales)}</b></div><div class="metric">Collected<b>${money(latest.cash_collected)}</b></div><div class="metric">Gross profit<b>${money(latest.gross_profit)}</b></div><div class="metric">Unpaid bills<b>${money(latest.bills_unpaid)}</b></div></div>
+          <div class="metric">Latest sales<b>${money(latest.sales)}</b></div><div class="metric">Collected<b>${money(latest.cash_collected)}</b></div><div class="metric">Gross profit<b>${money(latest.gross_profit)}</b></div><div class="metric">Unpaid bills<b>${money(latest.bills_unpaid)}</b></div><div class="metric">Total owed<b>${money(totalOwed)}</b></div></div>
           <h3>Debtors</h3>${dashboard.debtors?.length ? `<div class="table-wrap"><table><tr><th>Customer</th><th>Total</th><th>Paid</th><th>Balance</th><th></th></tr>${dashboard.debtors.map(row => `<tr><td>${escapeHtml(row.customer_name || 'Walk-in')}</td><td>${money(row.total)}</td><td>${money(row.paid)}</td><td>${money(row.balance)}</td><td><div class="row"><select><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="bank">Bank</option></select><button class="btn ghost" data-pay="${row.sale_id}" data-balance="${row.balance}">Record payment</button></div></td></tr>`).join('')}</table></div>` : '<div class="empty">No outstanding debts.</div>'}</section>`;
         $('#view').querySelectorAll('[data-pay]').forEach(button => button.onclick = () =>
           recordDebtPayment(button.dataset.pay, button.parentElement.querySelector('select').value, Number(button.dataset.balance)));
