@@ -113,11 +113,14 @@ s AS (
 ),
 -- Cash collected is tracked by when the money actually arrived (payment.received_at),
 -- not by the month of the original sale - a debt paid off next month belongs to
--- next month's collected figure, not the month it was sold.
+-- next month's collected figure, not the month it was sold. Payments on voided
+-- sales are excluded so a void removes the sale AND its money from the month.
 c AS (
-  SELECT date_trunc('month', received_at)::date AS period,
-         SUM(amount) AS collected
-  FROM payment WHERE shop_id = current_shop()
+  SELECT date_trunc('month', p.received_at)::date AS period,
+         SUM(p.amount) AS collected
+  FROM payment p
+  JOIN sale sl ON sl.id = p.sale_id AND sl.status = 'complete'
+  WHERE p.shop_id = current_shop()
   GROUP BY 1
 ),
 b AS (
