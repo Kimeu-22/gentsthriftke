@@ -395,6 +395,17 @@ export class SyncClient {
       body: JSON.stringify(product),
     });
   }
+
+  async createBill({ name, amount, due_date }) {
+    return this.authRequest('/bills', {
+      method: 'POST',
+      body: JSON.stringify({ name, amount, due_date }),
+    });
+  }
+
+  async markBillPaid(billId) {
+    return this.authRequest(`/bills/${billId}/paid`, { method: 'POST' });
+  }
 }
 
 export { AuthExpiredError, makeUuid };
