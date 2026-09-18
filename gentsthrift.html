@@ -278,6 +278,23 @@
       if (currentTab === 'team') renderTeam();
     }
 
+    function renderSellPreservingFocus() {
+      const active = document.activeElement;
+      const activeId = active && active.id;
+      const selStart = active && 'selectionStart' in active ? active.selectionStart : null;
+      const selEnd = active && 'selectionEnd' in active ? active.selectionEnd : null;
+      renderSell();
+      if (activeId) {
+        const el = document.getElementById(activeId);
+        if (el) {
+          el.focus();
+          if (selStart !== null && typeof el.setSelectionRange === 'function') {
+            try { el.setSelectionRange(selStart, selEnd); } catch (error) {}
+          }
+        }
+      }
+    }
+
     function renderSell() {
       const cartItems = [...cart.values()];
       const total = cartItems.reduce((sum, line) => sum + line.qty * Number(line.sell_price), 0);
@@ -308,9 +325,9 @@
             <button id="complete-sale" class="btn full" ${cartItems.length ? '' : 'disabled'}>Complete sale · ${money(total)}</button>
           </aside>
         </div>`;
-      $('#search').oninput = event => { search = event.target.value; renderSell(); };
-      $('#amount-received').oninput = event => { amountReceived = event.target.value; renderSell(); };
-      $('#customer').oninput = event => { customerName = event.target.value; renderSell(); };
+      $('#search').oninput = event => { search = event.target.value; renderSellPreservingFocus(); };
+      $('#amount-received').oninput = event => { amountReceived = event.target.value; renderSellPreservingFocus(); };
+      $('#customer').oninput = event => { customerName = event.target.value; renderSellPreservingFocus(); };
       $('#view').querySelectorAll('[data-product]').forEach(button => button.onclick = () => addToCart(button.dataset.product));
       $('#view').querySelectorAll('[data-plus]').forEach(button => button.onclick = () => changeQty(button.dataset.plus, 1));
       $('#view').querySelectorAll('[data-minus]').forEach(button => button.onclick = () => changeQty(button.dataset.minus, -1));
