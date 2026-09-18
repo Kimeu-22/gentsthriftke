@@ -504,8 +504,14 @@
       $('#view').innerHTML = '<section class="card"><div class="empty">Loading dashboard…</div></section>';
       try {
         const dashboard = await sync.dashboard();
+        const months = dashboard.months || [];
+        const sum = key => months.reduce((total, row) => total + Number(row[key] || 0), 0);
+        const MONTH_ABBR = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        const monthLabel = period => { const [y, m] = period.split('-'); return `${MONTH_ABBR[Number(m) - 1]}-${y.slice(2)}`; };
+        const pct = value => value === null ? '—' : `${(value * 100).toFixed(1)}%`;
         $('#view').innerHTML = `<section class="card"><div class="eyebrow">Owner only</div><h2>Dashboard</h2><div class="metric-grid"><div class="metric">Stock at cost<b>${money(dashboard.stock?.cost)}</b></div><div class="metric">Stock at retail<b>${money(dashboard.stock?.retail)}</b></div><div class="metric">Capital stuck<b>${money(dashboard.capital_stuck)}</b></div><div class="metric">Unpaid bills<b>${money((dashboard.unpaid_bills || []).reduce((sum, bill) => sum + Number(bill.amount), 0))}</b></div></div>
-          <h3>Slow movers</h3>${dashboard.slow_movers?.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>On hand</th><th>Days cover</th><th>Cost held</th></tr>${dashboard.slow_movers.map(row => `<tr><td>${escapeHtml(row.name)}</td><td>${row.on_hand}</td><td>${row.days_of_cover ?? '∞'}</td><td>${money(row.stock_value_cost)}</td></tr>`).join('')}</table></div>` : '<div class="empty">No slow movers.</div>'}</section>`;
+          <h3>Slow movers</h3>${dashboard.slow_movers?.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>On hand</th><th>Days cover</th><th>Cost held</th></tr>${dashboard.slow_movers.map(row => `<tr><td>${escapeHtml(row.name)}</td><td>${row.on_hand}</td><td>${row.days_of_cover ?? '∞'}</td><td>${money(row.stock_value_cost)}</td></tr>`).join('')}</table></div>` : '<div class="empty">No slow movers.</div>'}
+          <h3 class="section-gap">Monthly summary</h3>${months.length ? `<div class="table-wrap"><table><tr><th>Month</th><th>Total Sales</th><th>Cost of Goods</th><th>Gross Profit</th><th>Total Bills</th><th>Net Savings</th><th>Savings Margin</th></tr>${months.map(row => `<tr><td>${escapeHtml(monthLabel(row.period))}</td><td>${money(row.sales)}</td><td>${money(row.cost_of_goods)}</td><td>${money(row.gross_profit)}</td><td>${money(row.bills)}</td><td>${money(row.net_after_bills)}</td><td>${pct(Number(row.sales) ? row.net_after_bills / row.sales : null)}</td></tr>`).join('')}<tr><td><strong>TOTAL</strong></td><td><strong>${money(sum('sales'))}</strong></td><td><strong>${money(sum('cost_of_goods'))}</strong></td><td><strong>${money(sum('gross_profit'))}</strong></td><td><strong>${money(sum('bills'))}</strong></td><td><strong>${money(sum('net_after_bills'))}</strong></td><td></td></tr></table></div>` : '<div class="empty">No monthly data yet.</div>'}</section>`;
       } catch (error) { $('#view').innerHTML = `<section class="card"><div class="error">${escapeHtml(error.message)}</div></section>`; }
     }
 
