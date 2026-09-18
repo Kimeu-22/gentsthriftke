@@ -396,6 +396,18 @@ export class SyncClient {
     });
   }
 
+  async listProducts() {
+    const result = await this.authRequest('/products');
+    return result.products || [];
+  }
+
+  async setProductActive(productId, active) {
+    return this.authRequest(`/products/${productId}/active`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active: !!active }),
+    });
+  }
+
   async createBill({ name, amount, due_date }) {
     return this.authRequest('/bills', {
       method: 'POST',
