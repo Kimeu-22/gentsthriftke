@@ -524,6 +524,25 @@ app.post('/sales/:id/void', { preHandler: [app.auth, app.ownerOnly] }, withError
   });
 }));
 
+app.get('/products', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  return await asStaff(req.staff, async c => ({
+    products: (await c.query(
+      `SELECT id, name, category, active FROM product ORDER BY name`)).rows,
+  }));
+}));
+
+app.patch('/products/:id/active', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  const active = !!req.body?.active;
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `UPDATE product SET active = $2 WHERE id = $1
+       RETURNING id, name, active`,
+      [req.params.id, active]);
+    if (!rows.length) return reply.code(404).send({ error: 'No such product' });
+    return rows[0];
+  });
+}));
+
 app.patch('/products/:id/price', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const price = Number(req.body?.sell_price);
   if (!Number.isFinite(price) || price < 0) return reply.code(400).send({ error: 'Enter a valid price' });

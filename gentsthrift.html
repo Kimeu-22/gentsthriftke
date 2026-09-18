@@ -151,6 +151,7 @@
     const money = (value) => `KES ${Number(value || 0).toLocaleString('en-KE', { maximumFractionDigits: 2 })}`;
     const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
     let products = [];
+    let manageProducts = [];
     let cart = new Map();
     let currentTab = 'sell';
     let shiftOpen = false;
@@ -406,10 +407,30 @@
           <input id="new-product-reorder" type="number" min="0" placeholder="Reorder level">
           <input id="new-product-qty" type="number" min="0" placeholder="Opening quantity (optional)">
           <input id="new-product-cost" type="number" min="0" step="0.01" placeholder="Unit cost (if adding stock)">
-          <button id="add-product" class="btn">Add product</button></div></section>` : ''}`;
+          <button id="add-product" class="btn">Add product</button></div></section>` : ''}
+        ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Manage products</h2><div id="manage-products-wrap"><div class="empty">Loading products…</div></div></section>` : ''}`;
       if (shiftOpen) $('#close-shift').onclick = closeShift; else $('#open-shift').onclick = openShiftFromStock;
       if (role === 'owner') $('#record-movement').onclick = recordMovement;
       if (role === 'owner') $('#add-product').onclick = addNewProduct;
+      if (role === 'owner') renderManageProducts();
+    }
+
+    async function renderManageProducts() {
+      const wrap = $('#manage-products-wrap');
+      if (!wrap) return;
+      try {
+        manageProducts = await sync.listProducts();
+        wrap.innerHTML = manageProducts.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Category</th><th>Status</th><th></th></tr></thead><tbody>
+          ${manageProducts.map(product => `<tr><td><strong>${escapeHtml(product.name)}</strong></td><td>${escapeHtml(product.category)}</td><td>${product.active ? 'Active' : 'Deactivated'}</td>
+            <td><button class="btn ${product.active ? 'danger' : 'secondary'}" data-toggle-product="${product.id}" data-active="${product.active}">${product.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('')}
+        </tbody></table></div>` : '<div class="empty">No products yet.</div>';
+        wrap.querySelectorAll('[data-toggle-product]').forEach(button => button.onclick = () => toggleProductActive(button.dataset.toggleProduct, button.dataset.active !== 'true'));
+      } catch (error) { wrap.innerHTML = `<div class="error">${escapeHtml(error.message)}</div>`; }
+    }
+
+    async function toggleProductActive(productId, nextActive) {
+      try { await sync.setProductActive(productId, nextActive); toast(nextActive ? 'Product reactivated.' : 'Product deactivated.'); renderManageProducts(); }
+      catch (error) { toast(error.message); }
     }
 
     async function addNewProduct() {
