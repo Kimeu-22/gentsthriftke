@@ -16,10 +16,19 @@
 
 'use strict';
 const Fastify = require('fastify');
-const { Pool } = require('pg');
+const { Pool, types } = require('pg');
 const jwt = require('jsonwebtoken');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
+
+// node-postgres's default DATE parser builds a JS Date from local wall-clock
+// components, then Fastify serialises it to JSON via .toISOString() (UTC) -
+// on a server whose OS timezone is ahead of UTC (this one runs in
+// Africa/Nairobi, UTC+3), that silently shifts every plain `date` column back
+// by one calendar day. Returning the raw 'YYYY-MM-DD' string instead avoids
+// the round-trip entirely, for every date column, not just the ones we've hit
+// this bug on before.
+types.setTypeParser(types.builtins.DATE, val => val);
 
 const PORT       = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET;
