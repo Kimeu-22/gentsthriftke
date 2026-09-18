@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#102a22">
+  <meta name="theme-color" content="#0f3b2c">
   <title>GentsThriftKe · Shop floor</title>
   <script>
     (function () {
@@ -14,129 +14,492 @@
     })();
   </script>
   <style>
+    /* ============================================================
+       GentsThriftKe — "Tailor's ledger"
+       Deep bottle green, warm paper, brass. Phone-first.
+       Tokens only: never hardcode a colour below this block.
+       ============================================================ */
     :root {
-      --ink: #17221d; --muted: #67746c; --paper: #f5f2e9; --card: #fffdf8; --surface2: #ffffff;
-      --line: #e4e1d7; --green: #174b3a; --mint: #dff1e9; --amber: #b46b17; --amber-bg: #fff0df;
-      --red: #a33d32; --on-accent: #ffffff; --notice-bg: #17221d; --notice-fg: #ffffff;
-      --overlay: rgba(23,34,29,.56); --focus-ring: #cbe7db;
-      --shadow: 0 16px 50px rgba(23,34,29,.08); --shadow-soft: 0 8px 26px rgba(23,34,29,.04);
-      --shadow-modal: 0 24px 80px rgba(23,34,29,.24);
+      /* type */
+      --font-display: ui-serif, Georgia, "Iowan Old Style", "Times New Roman", serif;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+      /* ink + surfaces */
+      --ink: #15201b;
+      --ink-soft: #46564d;
+      --muted: #6d7d73;
+      --paper: #f4f1e8;
+      --paper-2: #ece7da;
+      --card: #fffdf8;
+      --surface2: #fbf8f1;
+      --line: #e2ddcf;
+      --line-soft: #ede9dd;
+
+      /* brand */
+      --green: #0f3b2c;
+      --green-2: #16543f;
+      --green-ink: #0f3b2c;
+      --mint: #e2efe8;
+      --mint-2: #d2e7dc;
+      --brass: #9a6412;
+      --brass-bg: #f7ecd9;
+
+      /* semantic */
+      --pos: #16653f;
+      --pos-bg: #e2efe8;
+      --warn: #9a6412;
+      --warn-bg: #f7ecd9;
+      --neg: #98362b;
+      --neg-bg: #f9e7e3;
+      --on-accent: #fffdf8;
+
+      /* chrome */
+      --overlay: rgba(21,32,27,.5);
+      --focus: #16543f;
+      --focus-halo: rgba(22,84,63,.22);
+      --notice-bg: #15201b;
+      --notice-fg: #fffdf8;
+      --skeleton: linear-gradient(90deg, var(--paper-2) 25%, var(--surface2) 37%, var(--paper-2) 63%);
+
+      /* scale */
+      --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s7: 32px; --s8: 44px;
+      --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 22px; --r-pill: 999px;
+      --shadow-sm: 0 1px 2px rgba(21,32,27,.05), 0 2px 8px rgba(21,32,27,.04);
+      --shadow-md: 0 2px 6px rgba(21,32,27,.06), 0 12px 28px rgba(21,32,27,.07);
+      --shadow-lg: 0 24px 70px rgba(21,32,27,.20);
+      --nav-h: 66px;
     }
-    @media (prefers-color-scheme: dark) {
-      :root:not([data-theme="light"]) {
-        --ink: #eef2ee; --muted: #96aca0; --paper: #0d1512; --card: #15201a; --surface2: #1c2921;
-        --line: #2a382f; --green: #3ddc97; --mint: #123626; --amber: #f0aa52; --amber-bg: #3a2a13;
-        --red: #ec6a5c; --on-accent: #08251b; --overlay: rgba(0,0,0,.6); --focus-ring: rgba(61,220,151,.4);
-        --shadow: 0 16px 50px rgba(0,0,0,.5); --shadow-soft: 0 10px 26px rgba(0,0,0,.35);
-        --shadow-modal: 0 24px 80px rgba(0,0,0,.55);
-      }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark;
+      --ink: #eaf0ea; --ink-soft: #b9cabf; --muted: #8fa296;
+      --paper: #0b1210; --paper-2: #131d18; --card: #141e19; --surface2: #1b271f;
+      --line: #2a382f; --line-soft: #223029;
+      --green: #4ade9d; --green-2: #6ae7b1; --green-ink: #4ade9d;
+      --mint: #17342a; --mint-2: #1d4234;
+      --brass: #e2a75a; --brass-bg: #33260f;
+      --pos: #4ade9d; --pos-bg: #17342a; --warn: #e2a75a; --warn-bg: #33260f;
+      --neg: #f0857a; --neg-bg: #3a1e1a; --on-accent: #06251a;
+      --overlay: rgba(0,0,0,.66); --focus: #4ade9d; --focus-halo: rgba(74,222,157,.28);
+      --notice-bg: #eaf0ea; --notice-fg: #0b1210;
+      --skeleton: linear-gradient(90deg, var(--paper-2) 25%, var(--surface2) 37%, var(--paper-2) 63%);
+      --shadow-sm: 0 1px 2px rgba(0,0,0,.4); --shadow-md: 0 2px 8px rgba(0,0,0,.4), 0 14px 32px rgba(0,0,0,.35);
+      --shadow-lg: 0 24px 70px rgba(0,0,0,.6);
+    } }
+    :root[data-theme="dark"] { color-scheme: dark;
+      --ink: #eaf0ea; --ink-soft: #b9cabf; --muted: #8fa296;
+      --paper: #0b1210; --paper-2: #131d18; --card: #141e19; --surface2: #1b271f;
+      --line: #2a382f; --line-soft: #223029;
+      --green: #4ade9d; --green-2: #6ae7b1; --green-ink: #4ade9d;
+      --mint: #17342a; --mint-2: #1d4234;
+      --brass: #e2a75a; --brass-bg: #33260f;
+      --pos: #4ade9d; --pos-bg: #17342a; --warn: #e2a75a; --warn-bg: #33260f;
+      --neg: #f0857a; --neg-bg: #3a1e1a; --on-accent: #06251a;
+      --overlay: rgba(0,0,0,.66); --focus: #4ade9d; --focus-halo: rgba(74,222,157,.28);
+      --notice-bg: #eaf0ea; --notice-fg: #0b1210;
+      --skeleton: linear-gradient(90deg, var(--paper-2) 25%, var(--surface2) 37%, var(--paper-2) 63%);
+      --shadow-sm: 0 1px 2px rgba(0,0,0,.4); --shadow-md: 0 2px 8px rgba(0,0,0,.4), 0 14px 32px rgba(0,0,0,.35);
+      --shadow-lg: 0 24px 70px rgba(0,0,0,.6);
     }
-    :root[data-theme="dark"] {
-      --ink: #eef2ee; --muted: #96aca0; --paper: #0d1512; --card: #15201a; --surface2: #1c2921;
-      --line: #2a382f; --green: #3ddc97; --mint: #123626; --amber: #f0aa52; --amber-bg: #3a2a13;
-      --red: #ec6a5c; --on-accent: #08251b; --overlay: rgba(0,0,0,.6); --focus-ring: rgba(61,220,151,.4);
-      --shadow: 0 16px 50px rgba(0,0,0,.5); --shadow-soft: 0 10px 26px rgba(0,0,0,.35);
-      --shadow-modal: 0 24px 80px rgba(0,0,0,.55);
-    }
-    * { transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+
+    /* ---------- base ---------- */
     * { box-sizing: border-box; }
-    body { margin: 0; color: var(--ink); background: var(--paper); font: 15px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    button, input, select { font: inherit; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0; color: var(--ink); background: var(--paper);
+      font: 400 15px/1.5 var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      background-image: radial-gradient(1200px 600px at 100% -10%, var(--paper-2), transparent 70%);
+      background-attachment: fixed;
+    }
+    body.no-scroll { overflow: hidden; }
+    button, input, select, textarea { font: inherit; color: inherit; }
     button { cursor: pointer; }
-    .shell { width: min(1180px, 100%); margin: 0 auto; padding: 18px; }
-    .login { min-height: 100svh; display: grid; place-items: center; padding: 20px; }
-    .login-card { width: min(410px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 28px; padding: 32px; box-shadow: var(--shadow); }
-    .brand { color: var(--green); font-weight: 800; letter-spacing: -.04em; font-size: 28px; }
-    .eyebrow { color: var(--amber); text-transform: uppercase; letter-spacing: .12em; font-size: 11px; font-weight: 800; }
-    h1, h2, h3, p { margin-top: 0; } h1 { letter-spacing: -.04em; font-size: clamp(28px, 6vw, 44px); line-height: 1; margin-bottom: 10px; } h2 { font-size: 22px; letter-spacing: -.03em; }
-    label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 700; margin-top: 14px; }
-    input, select { width: 100%; border: 1px solid var(--line); background: var(--surface2); border-radius: 12px; padding: 12px 13px; color: var(--ink); }
-    input:focus, select:focus { outline: 3px solid var(--focus-ring); border-color: var(--green); }
-    .btn { border: 0; border-radius: 12px; padding: 12px 15px; font-weight: 800; color: var(--on-accent); background: var(--green); }
-    .btn.secondary { color: var(--green); background: var(--mint); } .btn.ghost { color: var(--green); background: transparent; border: 1px solid var(--line); }
-    .btn.danger { background: var(--red); } .btn:disabled { opacity: .45; cursor: not-allowed; }
-    .login .btn { width: 100%; margin-top: 20px; }
-    .pin { letter-spacing: .35em; text-align: center; font-size: 22px; }
-    .error { color: var(--red); min-height: 22px; margin: 12px 0 0; font-weight: 700; }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
     .hidden { display: none !important; }
-    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-    .topbar .brand { font-size: 22px; } .staff { color: var(--muted); font-size: 13px; }
-    .status { display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; padding: 7px 11px; background: var(--mint); color: var(--green); font-size: 12px; font-weight: 800; }
-    .status.offline { background: var(--amber-bg); color: var(--amber); } .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-    .theme-toggle { position: relative; width: 50px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--surface2); display: inline-flex; align-items: center; flex-shrink: 0; }
-    .theme-toggle[aria-checked="true"] { background: var(--green); border-color: var(--green); }
-    .theme-toggle:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
-    .theme-toggle-knob { position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: var(--card); display: grid; place-items: center; font-size: 12px; line-height: 1; box-shadow: 0 2px 5px rgba(0,0,0,.25); transition: transform .2s ease; }
-    .theme-toggle[aria-checked="true"] .theme-toggle-knob { transform: translateX(22px); }
-    .tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 18px; }
-    .tab { white-space: nowrap; border: 1px solid var(--line); background: transparent; color: var(--muted); padding: 9px 13px; border-radius: 999px; font-weight: 800; }
-    .tab.active { color: var(--on-accent); border-color: var(--green); background: var(--green); }
-    .layout { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(300px, .7fr); gap: 18px; align-items: start; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px; box-shadow: var(--shadow-soft); }
-    .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-    .toolbar input { max-width: 280px; } .muted { color: var(--muted); }
-    .product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 10px; }
-    .product { text-align: left; border: 1px solid var(--line); background: var(--surface2); border-radius: 14px; padding: 13px; min-height: 120px; color: var(--ink); }
-    .product:hover { border-color: var(--green); transform: translateY(-1px); } .product strong { display: block; margin: 4px 0 9px; }
-    .product .price { color: var(--green); font-weight: 850; } .stock-low { color: var(--amber); } .stock-out { color: var(--red); }
-    .cart-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); padding: 12px 0; }
-    .qty { display: flex; align-items: center; gap: 7px; } .qty button { width: 28px; height: 28px; border: 1px solid var(--line); background: var(--surface2); border-radius: 8px; }
-    .total { display: flex; justify-content: space-between; align-items: baseline; margin: 18px 0 4px; font-size: 20px; font-weight: 850; }
-    .full { width: 100%; } .stack { display: grid; gap: 10px; } .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    .notice { position: fixed; right: 16px; bottom: 16px; z-index: 10; width: min(360px, calc(100% - 32px)); background: var(--notice-bg); color: var(--notice-fg); border-radius: 14px; padding: 13px 15px; box-shadow: var(--shadow); }
-     .modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: var(--overlay); }
-     .modal-card { width: min(430px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 24px; box-shadow: var(--shadow-modal); }
-     .modal-card h2 { margin-bottom: 8px; } .modal-card p { color: var(--muted); margin-bottom: 16px; }
-     .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
-    .table-wrap { overflow-x: auto; } table { width: 100%; border-collapse: collapse; font-size: 13px; } th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 10px 8px; white-space: nowrap; } th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
-    .metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; } .metric { background: var(--mint); border-radius: 14px; padding: 14px; } .metric b { display: block; color: var(--green); font-size: 23px; }
-    .empty { color: var(--muted); text-align: center; padding: 28px 8px; } .section-gap { margin-top: 18px; }
-    @media (max-width: 820px) { .layout { grid-template-columns: 1fr; } .cart-card { order: -1; } .shell { padding: 13px; } .login-card { padding: 24px; } }
+    .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+    .muted { color: var(--muted); }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+    h1, h2, h3, p { margin: 0 0 var(--s3); }
+    h1 { font-family: var(--font-display); font-weight: 600; letter-spacing: -.02em; font-size: clamp(30px, 7vw, 40px); line-height: 1.05; }
+    h2 { font-family: var(--font-display); font-weight: 600; letter-spacing: -.015em; font-size: clamp(21px, 3.4vw, 26px); line-height: 1.15; }
+    h3 { font-size: 15px; font-weight: 700; letter-spacing: -.01em; }
+    .eyebrow { color: var(--brass); text-transform: uppercase; letter-spacing: .14em; font-size: 10.5px; font-weight: 800; margin-bottom: var(--s1); }
+
+    /* ---------- buttons ---------- */
+    .btn {
+      --bg: var(--green); --fg: var(--on-accent); --bd: transparent;
+      display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+      min-height: 44px; padding: 0 var(--s4); border: 1px solid var(--bd); border-radius: var(--r-md);
+      background: var(--bg); color: var(--fg); font-weight: 700; font-size: 14.5px; letter-spacing: -.005em;
+      text-align: center; white-space: nowrap; transition: transform .12s ease, filter .12s ease, background-color .12s ease, border-color .12s ease;
+    }
+    .btn:hover { filter: brightness(1.06); }
+    .btn:active { transform: translateY(1px); }
+    .btn.secondary { --bg: var(--mint); --fg: var(--green-ink); }
+    .btn.ghost { --bg: transparent; --fg: var(--ink); --bd: var(--line); }
+    .btn.ghost:hover { --bg: var(--surface2); --bd: var(--muted); }
+    .btn.danger { --bg: transparent; --fg: var(--neg); --bd: var(--neg); }
+    .btn.danger:hover { --bg: var(--neg-bg); }
+    .btn.small { min-height: 38px; padding: 0 var(--s3); font-size: 13.5px; }
+    .btn.full { width: 100%; }
+    .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; filter: none; }
+    .btn .ico { width: 18px; height: 18px; flex: none; }
+
+    .icon-btn {
+      width: 44px; height: 44px; display: inline-grid; place-items: center; flex: none;
+      border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); color: var(--ink);
+      transition: background-color .12s ease, border-color .12s ease;
+    }
+    .icon-btn:hover { background: var(--surface2); border-color: var(--muted); }
+    .icon-btn svg { width: 20px; height: 20px; }
+
+    /* ---------- forms ---------- */
+    .field { display: grid; gap: 6px; margin: 0; }
+    .field > span { color: var(--ink-soft); font-size: 12.5px; font-weight: 700; letter-spacing: .01em; }
+    .field .hint { font-weight: 500; color: var(--muted); }
+    input, select {
+      width: 100%; min-height: 46px; border: 1px solid var(--line); background: var(--surface2);
+      border-radius: var(--r-md); padding: 0 var(--s3); color: var(--ink);
+      transition: border-color .12s ease, box-shadow .12s ease, background-color .12s ease;
+    }
+    input::placeholder { color: var(--muted); }
+    input:focus, select:focus { outline: none; border-color: var(--focus); background: var(--card); box-shadow: 0 0 0 4px var(--focus-halo); }
+    select { appearance: none; padding-right: 38px;
+      background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+      background-position: calc(100% - 19px) 21px, calc(100% - 13px) 21px; background-size: 6px 6px, 6px 6px; background-repeat: no-repeat; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--s3) var(--s3); align-items: end; }
+    .form-grid .btn { min-height: 46px; }
+    .search { position: relative; }
+    .search input { padding-left: 40px; }
+    .search svg { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); width: 17px; height: 17px; color: var(--muted); pointer-events: none; }
+    .pin { letter-spacing: .4em; text-indent: .4em; text-align: center; font-size: 20px; font-weight: 700; }
+    .error { color: var(--neg); font-weight: 650; font-size: 13.5px; }
+    .error:empty { display: none; }
+
+    /* ---------- login ---------- */
+    .login { min-height: 100svh; display: grid; place-items: center; padding: var(--s5); }
+    .login-card { width: min(420px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-xl); padding: clamp(24px, 6vw, 38px); box-shadow: var(--shadow-md); }
+    .login-mark { display: inline-grid; place-items: center; width: 46px; height: 46px; border-radius: 13px; background: var(--green); color: var(--on-accent); font-family: var(--font-display); font-size: 21px; font-weight: 700; margin-bottom: var(--s4); }
+    .login h1 { margin-bottom: var(--s2); }
+    .login .lede { color: var(--muted); font-size: 14.5px; margin-bottom: var(--s6); }
+    .login .field + .field { margin-top: var(--s4); }
+    .login .btn { margin-top: var(--s5); }
+    .login .error { margin-top: var(--s3); }
+    .login-foot { margin: var(--s5) 0 0; padding-top: var(--s4); border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 12.5px; display: flex; align-items: flex-start; gap: var(--s2); }
+    .login-foot svg { width: 15px; height: 15px; flex: none; margin-top: 2px; color: var(--green-ink); }
+
+    /* ---------- shell + header ---------- */
+    .shell { width: min(1180px, 100%); margin: 0 auto; padding: var(--s4) var(--s4) var(--s7); }
+    .topbar { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) 0 var(--s4); }
+    .brand { display: flex; align-items: center; gap: var(--s3); min-width: 0; flex: 1 1 auto; }
+    .brand > div { min-width: 0; }
+    .brand-mark { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 11px; background: var(--green); color: var(--on-accent); font-family: var(--font-display); font-weight: 700; font-size: 17px; }
+    .brand-name { font-family: var(--font-display); font-weight: 600; font-size: 19px; letter-spacing: -.015em; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .staff { color: var(--muted); font-size: 12.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-end { margin-left: auto; display: flex; align-items: center; gap: var(--s2); flex: none; }
+    .status { display: inline-flex; align-items: center; gap: var(--s2); border-radius: var(--r-pill); padding: 8px 13px; background: var(--pos-bg); color: var(--pos); font-size: 12px; font-weight: 750; white-space: nowrap; }
+    .status.offline { background: var(--warn-bg); color: var(--warn); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+    .status:not(.offline) .dot { animation: pulse 2.4s ease-in-out infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+    .menu-wrap { position: relative; }
+    .menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 25; width: 232px; padding: var(--s2); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-md); display: grid; gap: 2px; }
+    .menu button { display: flex; align-items: center; gap: var(--s3); width: 100%; min-height: 44px; padding: 0 var(--s3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink); font-size: 14.5px; font-weight: 600; text-align: left; }
+    .menu button:hover { background: var(--surface2); }
+    .menu button svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
+    .menu hr { border: 0; border-top: 1px solid var(--line-soft); margin: var(--s2) var(--s1); }
+    .menu .switch { margin-left: auto; width: 38px; height: 22px; border-radius: var(--r-pill); background: var(--line); position: relative; flex: none; transition: background-color .15s ease; }
+    .menu .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--card); box-shadow: var(--shadow-sm); transition: transform .18s ease; }
+    [aria-checked="true"] .switch { background: var(--green); }
+    [aria-checked="true"] .switch::after { transform: translateX(16px); }
+
+    /* ---------- tabs (desktop) + bottom nav (phone) ---------- */
+    .tabs { display: flex; gap: 6px; padding: 5px; margin-bottom: var(--s5); background: var(--paper-2); border-radius: var(--r-pill); width: fit-content; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tab { white-space: nowrap; border: 0; background: transparent; color: var(--ink-soft); min-height: 38px; padding: 0 var(--s4); border-radius: var(--r-pill); font-weight: 700; font-size: 14px; transition: background-color .15s ease, color .15s ease; }
+    .tab:hover { color: var(--ink); }
+    .tab.active { color: var(--on-accent); background: var(--green); box-shadow: var(--shadow-sm); }
+    .bottomnav { display: none; }
+
+    /* ---------- cards ---------- */
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s5); box-shadow: var(--shadow-sm); }
+    .card + .card, .section-gap { margin-top: var(--s4); }
+    .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; margin-bottom: var(--s4); }
+    .card-head h2 { margin: 0; }
+    .card-head .grow { flex: 1 1 200px; min-width: 0; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, .65fr); gap: var(--s4); align-items: start; }
+    .empty { color: var(--muted); text-align: center; padding: var(--s7) var(--s4); border: 1px dashed var(--line); border-radius: var(--r-md); font-size: 14px; }
+    .row { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; }
+    .stack { display: grid; gap: var(--s3); }
+
+    /* ---------- stats ---------- */
+    .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)); gap: var(--s3); }
+    .stat { padding: var(--s4); border-radius: var(--r-md); background: var(--surface2); border: 1px solid var(--line-soft); border-left: 3px solid var(--line); }
+    .stat .k { display: block; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .02em; margin-bottom: 6px; }
+    .stat .k { min-height: 2.2em; }
+    .stat .v { display: block; font-size: clamp(19px, 2.4vw, 23px); font-weight: 750; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .stat .s { display: block; margin-top: 5px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .stat.is-pos { border-left-color: var(--pos); } .stat.is-pos .v { color: var(--pos); }
+    .stat.is-neg { border-left-color: var(--neg); } .stat.is-neg .v { color: var(--neg); }
+    .stat.is-warn { border-left-color: var(--warn); } .stat.is-warn .v { color: var(--warn); }
+    .stat.is-key { background: var(--mint); border-color: transparent; border-left-color: var(--green); }
+    .stat.is-key .k { color: var(--green-ink); opacity: .85; } .stat.is-key .v { color: var(--green-ink); }
+
+    /* ---------- products ---------- */
+    .product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s3); }
+    .product {
+      position: relative; text-align: left; display: grid; align-content: start; gap: 3px;
+      border: 1px solid var(--line); background: var(--surface2); border-radius: var(--r-md);
+      padding: var(--s3) var(--s3) var(--s4); min-height: 118px; color: var(--ink);
+      transition: transform .12s ease, border-color .12s ease, box-shadow .12s ease, background-color .12s ease;
+    }
+    .product:hover:not(:disabled) { border-color: var(--green); background: var(--card); box-shadow: var(--shadow-sm); transform: translateY(-2px); }
+    .product:active:not(:disabled) { transform: translateY(0); }
+    .product .cat { color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+    .product .name { font-size: 14.5px; font-weight: 650; line-height: 1.25; letter-spacing: -.01em; margin: 2px 0 auto; }
+    .product .price { color: var(--green-ink); font-weight: 800; font-size: 16px; font-variant-numeric: tabular-nums; margin-top: var(--s2); }
+    .product:disabled { opacity: .55; cursor: not-allowed; }
+    .pill { display: inline-flex; align-items: center; gap: 5px; justify-self: start; align-self: start; margin-top: 5px; padding: 3px 8px; border-radius: var(--r-pill); font-size: 11px; font-weight: 750; background: var(--paper-2); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .pill.low { background: var(--warn-bg); color: var(--warn); }
+    .pill.out { background: var(--neg-bg); color: var(--neg); }
+    .pill.ok { background: var(--pos-bg); color: var(--pos); }
+
+    /* ---------- basket ---------- */
+    .basket { position: sticky; top: var(--s4); }
+    .cart-lines { display: grid; }
+    .cart-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s2) var(--s3); align-items: center; padding: var(--s3) 0; border-bottom: 1px solid var(--line-soft); }
+    .cart-row > div:first-child { min-width: 0; }
+    .cart-row .nm { font-weight: 650; font-size: 14.5px; letter-spacing: -.01em; }
+    .cart-row .ea { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+    .cart-row .line-total { font-weight: 750; font-variant-numeric: tabular-nums; text-align: right; }
+    .qty { display: inline-flex; align-items: center; gap: var(--s1); background: var(--surface2); border: 1px solid var(--line); border-radius: var(--r-pill); padding: 3px; }
+    .qty button { width: 34px; height: 34px; border: 0; border-radius: 50%; background: transparent; color: var(--ink); font-size: 19px; line-height: 1; display: grid; place-items: center; }
+    .qty button:hover { background: var(--paper-2); }
+    .qty b { min-width: 26px; text-align: center; font-variant-numeric: tabular-nums; font-size: 15px; }
+    .total { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s3); margin: var(--s4) 0 var(--s2); padding-top: var(--s4); border-top: 2px solid var(--ink); }
+    .total .t-k { font-family: var(--font-display); font-size: 19px; font-weight: 600; }
+    .total .t-v { font-size: 25px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+    .balance-note { display: flex; justify-content: space-between; gap: var(--s3); padding: var(--s3); margin-top: var(--s3); border-radius: var(--r-sm); background: var(--warn-bg); color: var(--warn); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .basket .field + .field { margin-top: var(--s3); }
+    .basket .btn.full { margin-top: var(--s4); min-height: 52px; font-size: 15.5px; }
+    .basket-close { display: none; }
+    .basket-bar { display: none; }
+
+    /* ---------- tables ---------- */
+    .table-wrap { overflow-x: auto; margin: 0 calc(var(--s5) * -1); padding: 0 var(--s5); }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: var(--s3) var(--s3) var(--s3) 0; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+    th { color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .1em; font-weight: 800; padding-top: 0; border-bottom-color: var(--line); }
+    td { font-variant-numeric: tabular-nums; }
+    td:first-child, th:first-child { padding-left: 0; }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:hover td { background: var(--surface2); }
+    td .nm { font-weight: 650; letter-spacing: -.01em; }
+    tr.is-total td { border-top: 2px solid var(--ink); border-bottom: 0; font-weight: 800; padding-top: var(--s3); }
+    .t-num { text-align: right; }
+    .t-actions { text-align: right; }
+    .t-actions .row { gap: var(--s2); }
+    @media (min-width: 901px) { .t-actions .row { justify-content: flex-end; flex-wrap: nowrap; } }
+    .t-neg { color: var(--neg); font-weight: 700; }
+    .t-pos { color: var(--pos); font-weight: 700; }
+
+    /* ---------- debtor + bill rows ---------- */
+    .rows { display: grid; gap: var(--s3); }
+    .rowcard { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s4); background: var(--surface2); }
+    .rowcard-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); }
+    .rowcard-head > div:first-child { flex: 1 1 auto; min-width: 0; }
+    .rowcard-head > .owes { flex: none; }
+    .rowcard .who { font-weight: 700; font-size: 15.5px; letter-spacing: -.01em; }
+    .rowcard .owes { font-weight: 800; font-size: 17px; color: var(--neg); font-variant-numeric: tabular-nums; }
+    .rowcard .meta { color: var(--muted); font-size: 12.5px; margin-top: 3px; font-variant-numeric: tabular-nums; }
+    .pay-form { display: grid; grid-template-columns: 150px minmax(110px, 200px) auto; justify-content: start; gap: var(--s2); margin-top: var(--s3); padding-top: var(--s3); border-top: 1px dashed var(--line); }
+    @media (min-width: 901px) { .stat-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    .bill-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s3) var(--s4); background: var(--surface2); }
+    .bill-row .amt { font-weight: 750; font-variant-numeric: tabular-nums; }
+    .bill-row .due { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+    .bill-row .due.overdue { color: var(--neg); font-weight: 700; }
+
+    /* ---------- notice + modal + skeleton ---------- */
+    .notice { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 60; width: min(370px, calc(100% - 32px)); background: var(--notice-bg); color: var(--notice-fg); border-radius: var(--r-md); padding: var(--s3) var(--s4); box-shadow: var(--shadow-lg); font-size: 14px; font-weight: 600; animation: rise .22s ease; }
+    @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+    .modal-backdrop { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: var(--s5); background: var(--overlay); animation: fade .16s ease; }
+    @keyframes fade { from { opacity: 0; } }
+    .modal-card { width: min(430px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-xl); padding: var(--s6); box-shadow: var(--shadow-lg); animation: rise .2s ease; }
+    .modal-card h2 { margin-bottom: var(--s2); }
+    .modal-card > p { color: var(--muted); font-size: 14px; margin-bottom: var(--s4); }
+    .modal-card .field + .field { margin-top: var(--s4); }
+    .modal-card .error { margin-top: var(--s3); }
+    .modal-actions { display: flex; justify-content: flex-end; gap: var(--s2); margin-top: var(--s5); }
+    .skeleton { display: grid; gap: var(--s3); }
+    .skeleton i { display: block; height: 15px; border-radius: var(--r-sm); background: var(--skeleton); background-size: 400% 100%; animation: shimmer 1.3s linear infinite; }
+    .skeleton i:nth-child(1) { width: 40%; height: 26px; }
+    .skeleton i:nth-child(3) { width: 75%; } .skeleton i:nth-child(4) { width: 55%; }
+    @keyframes shimmer { to { background-position: -400% 0; } }
+
+    /* ---------- phone ---------- */
+    @media (max-width: 900px) {
+      .shell { padding: var(--s3) var(--s3) calc(var(--nav-h) + 28px); }
+      .layout { grid-template-columns: 1fr; }
+      .card { padding: var(--s4); border-radius: var(--r-md); }
+      .table-wrap { margin: 0 calc(var(--s4) * -1); padding: 0 var(--s4); }
+      .topbar { padding: var(--s2) 0 var(--s3); }
+      .card-head .search { flex: 1 1 100%; }
+      .brand-mark { width: 34px; height: 34px; border-radius: 10px; font-size: 15px; }
+      .brand-name { font-size: 17px; }
+      .staff { font-size: 12px; }
+      .tabs { display: none; }
+      .status { padding: 7px 10px; font-size: 11.5px; }
+
+      .bottomnav {
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; display: flex;
+        background: var(--card); border-top: 1px solid var(--line);
+        padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); box-shadow: 0 -2px 14px rgba(21,32,27,.06);
+      }
+      .navbtn { flex: 1; border: 0; background: transparent; color: var(--muted); display: grid; justify-items: center; gap: 3px; padding: 6px 2px; min-height: 54px; border-radius: var(--r-sm); font-size: 10.5px; font-weight: 700; letter-spacing: .01em; }
+      .navbtn svg { width: 21px; height: 21px; }
+      .navbtn.active { color: var(--green-ink); }
+      .navbtn.active svg { transform: translateY(-1px); }
+
+      /* basket becomes a sheet, with a sticky summary bar to open it */
+      .card.basket { position: fixed; inset: 0; z-index: 65; margin: 0; border-radius: 0; border: 0;
+        display: grid; grid-template-rows: auto 1fr; overflow-y: auto; padding: var(--s4) var(--s4) var(--s7);
+        transform: translateY(100%); visibility: hidden; transition: transform .24s ease, visibility .24s; }
+      body.basket-open { overflow: hidden; }
+      body.basket-open .basket { transform: none; visibility: visible; }
+      .basket-close { display: inline-grid; position: absolute; top: var(--s4); right: var(--s4); }
+      .basket-bar {
+        position: fixed; left: 0; right: 0; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom));
+        z-index: 45; display: flex; align-items: center; gap: var(--s3);
+        padding: var(--s3) var(--s4); background: var(--green); color: var(--on-accent);
+        box-shadow: 0 -6px 22px rgba(21,32,27,.18);
+      }
+      .basket-bar .bb-k { font-size: 12px; font-weight: 700; opacity: .8; }
+      .basket-bar .bb-v { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+      .basket-bar .btn { --bg: var(--on-accent); --fg: var(--green-ink); margin-left: auto; min-height: 40px; }
+      .notice { left: var(--s3); right: var(--s3); width: auto; bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom)); }
+      body.basket-open .notice { bottom: var(--s4); }
+
+      .modal-backdrop { place-items: end stretch; padding: 0; }
+      .modal-card { width: 100%; border-radius: var(--r-xl) var(--r-xl) 0 0; padding: var(--s5) var(--s4) calc(var(--s6) + env(safe-area-inset-bottom)); animation: slideup .24s ease; }
+      @keyframes slideup { from { transform: translateY(100%); } }
+      .modal-actions .btn { flex: 1; }
+
+      /* tables collapse into stacked records */
+      .table-wrap.stack-sm { overflow: visible; margin: 0; padding: 0; }
+      .stack-sm table, .stack-sm tbody, .stack-sm tr, .stack-sm td { display: block; width: 100%; }
+      .stack-sm thead { display: none; }
+      .stack-sm tr { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s3) var(--s4); margin-bottom: var(--s2); background: var(--surface2); }
+      .stack-sm td { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s4); border: 0; padding: 5px 0; white-space: normal; text-align: right; }
+      .stack-sm td::before { content: attr(data-label); color: var(--muted); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; text-align: left; flex: none; }
+      .stack-sm td:empty { display: none; }
+      .stack-sm td:first-child { justify-content: flex-start; text-align: left; font-size: 15.5px; font-weight: 700; letter-spacing: -.01em; padding: 0 0 var(--s2); margin-bottom: var(--s2); border-bottom: 1px solid var(--line); }
+      .stack-sm td:first-child::before { display: none; }
+      .stack-sm td[data-label=""] { justify-content: stretch; padding-top: var(--s2); }
+      .stack-sm td[data-label=""]::before { display: none; }
+      .stack-sm td[data-label=""] .row { width: 100%; }
+      .stack-sm td[data-label=""] .btn { flex: 1 1 auto; min-width: 88px; }
+      .stack-sm tbody tr:hover td { background: transparent; }
+      .stack-sm tr.is-total { border: 2px solid var(--ink); }
+      .pay-form { grid-template-columns: 1fr 1fr; }
+      .pay-form .btn { grid-column: 1 / -1; }
+      .menu { position: fixed; left: var(--s3); right: var(--s3); top: auto; bottom: calc(var(--nav-h) + 16px); width: auto; }
+    }
+    @media (max-width: 380px) { .product-grid { grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); } }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+    }
+    @media print { .topbar, .tabs, .bottomnav, .basket-bar, .notice { display: none !important; } .card { box-shadow: none; border-color: #ccc; } }
   </style>
 </head>
 <body>
   <section id="login" class="login">
     <div class="login-card">
+      <div class="login-mark" aria-hidden="true">G</div>
       <div class="eyebrow">Shop floor</div>
-      <div class="brand">GentsThriftKe</div>
-      <p class="muted">Sign in once. The phone keeps taking sales when the signal disappears.</p>
-      <form id="login-form">
-        <label>Phone number<input id="phone" inputmode="tel" autocomplete="username" placeholder="254700000001" required></label>
-        <label>PIN<input id="pin" class="pin" inputmode="numeric" autocomplete="current-password" maxlength="6" type="password" required></label>
-        <div id="login-error" class="error"></div>
-        <button class="btn" type="submit">Sign in</button>
+      <h1>GentsThriftKe</h1>
+      <p class="lede">Sign in once. The phone keeps taking sales when the signal disappears.</p>
+      <form id="login-form" novalidate>
+        <label class="field"><span>Phone number</span><input id="phone" inputmode="tel" autocomplete="username" placeholder="254700000001" required></label>
+        <label class="field"><span>PIN</span><input id="pin" class="pin" inputmode="numeric" autocomplete="current-password" maxlength="6" type="password" required></label>
+        <div id="login-error" class="error" role="alert"></div>
+        <button class="btn full" type="submit">Sign in</button>
       </form>
+      <p class="login-foot">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10"/><path d="m9 12 2 2 4-4"/></svg>
+        Works offline · sales sync when the signal returns
+      </p>
     </div>
   </section>
 
   <main id="app" class="shell hidden">
     <header class="topbar">
-      <div><div class="brand">GentsThriftKe</div><div id="staff" class="staff"></div></div>
-      <div class="row"><div id="status" class="status"><span class="dot"></span><span></span></div><button id="theme-toggle" class="theme-toggle" type="button" role="switch" aria-checked="false" aria-label="Toggle dark mode" title="Toggle dark mode"><span class="theme-toggle-knob">☀️</span></button><button id="edit-profile" class="btn ghost">My Details</button><button id="change-pin" class="btn ghost">Change PIN</button><button id="logout" class="btn ghost">Sign out</button></div>
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">G</div>
+        <div>
+          <div class="brand-name">GentsThriftKe</div>
+          <div id="staff" class="staff"></div>
+        </div>
+      </div>
+      <div class="topbar-end">
+        <div id="status" class="status"><span class="dot"></span><span></span></div>
+        <div class="menu-wrap">
+          <button id="menu-toggle" class="icon-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Account menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+          <div id="menu" class="menu hidden" role="menu">
+            <button id="theme-toggle" type="button" role="switch" aria-checked="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+              Dark mode <span class="switch" aria-hidden="true"></span>
+            </button>
+            <hr>
+            <button id="edit-profile" type="button" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+              My details
+            </button>
+            <button id="change-pin" type="button" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+              Change PIN
+            </button>
+            <hr>
+            <button id="logout" type="button" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 17l5-5-5-5M20 12H9M11 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5"/></svg>
+              Sign out
+            </button>
+          </div>
+        </div>
+      </div>
     </header>
-    <nav id="tabs" class="tabs"></nav>
+    <nav id="tabs" class="tabs" aria-label="Sections"></nav>
     <section id="view"></section>
   </main>
-  <div id="notice" class="notice hidden"></div>
+  <nav id="bottomnav" class="bottomnav hidden" aria-label="Sections"></nav>
+
+  <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
+
   <div id="prompt-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="prompt-title">
     <form id="prompt-form" class="modal-card">
-      <div class="eyebrow">GentsThriftKe says…</div>
+      <div class="eyebrow">GentsThriftKe</div>
       <h2 id="prompt-title">Enter an amount</h2>
       <p id="prompt-message"></p>
-      <input id="prompt-input" type="number" inputmode="decimal" min="0" step="0.01" autocomplete="off">
+      <label class="field"><span id="prompt-label">Amount</span>
+        <input id="prompt-input" type="number" inputmode="decimal" min="0" step="0.01" autocomplete="off">
+      </label>
       <div class="modal-actions">
         <button id="prompt-cancel" class="btn ghost" type="button">Cancel</button>
         <button class="btn" type="submit">OK</button>
       </div>
     </form>
   </div>
+
   <div id="pin-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pin-title">
     <form id="pin-form" class="modal-card">
-      <div class="eyebrow">GentsThriftKe says…</div>
+      <div class="eyebrow">GentsThriftKe</div>
       <h2 id="pin-title">Change your PIN</h2>
-      <label>Current PIN<input id="pin-current" class="pin" inputmode="numeric" maxlength="6" type="password" autocomplete="off" required></label>
-      <label>New PIN (4 to 6 digits)<input id="pin-new" class="pin" inputmode="numeric" maxlength="6" type="password" autocomplete="off" required></label>
-      <div id="pin-error" class="error"></div>
+      <label class="field"><span>Current PIN</span><input id="pin-current" class="pin" inputmode="numeric" maxlength="6" type="password" autocomplete="off" required></label>
+      <label class="field"><span>New PIN <span class="hint">4 to 6 digits</span></span><input id="pin-new" class="pin" inputmode="numeric" maxlength="6" type="password" autocomplete="off" required></label>
+      <div id="pin-error" class="error" role="alert"></div>
       <div class="modal-actions">
         <button id="pin-cancel" class="btn ghost" type="button">Cancel</button>
         <button class="btn" type="submit">Save</button>
@@ -159,7 +522,18 @@
     let customerName = '';
     let amountReceived = 0;
     let amountReceivedTotal = null;  // total amountReceived was last synced against
+    let basketOpen = false;
     let noticeTimer;
+
+    const ICONS = {
+      sell: '<path d="M3 6h18l-1.6 11.2a2 2 0 0 1-2 1.8H6.6a2 2 0 0 1-2-1.8Z"/><path d="M8.5 6V5a3.5 3.5 0 0 1 7 0v1"/>',
+      stock: '<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5Z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/>',
+      money: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 10v4M18 10v4"/>',
+      dashboard: '<path d="M4 20V10M10 20V4M16 20v-6M22 20H2"/>',
+      team: '<circle cx="9" cy="8" r="3.2"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5.2A3.2 3.2 0 0 1 16 11M18 20a6.4 6.4 0 0 0-2.2-4.8"/>',
+    };
+    const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+    const skeleton = () => '<section class="card"><div class="skeleton"><i></i><i></i><i></i><i></i></div></section>';
 
     function toast(message) {
       const box = $('#notice');
@@ -169,13 +543,22 @@
       noticeTimer = setTimeout(() => box.classList.add('hidden'), 5000);
     }
 
-    function askForAmount(message) {
+    function openModal(modal) {
+      modal.classList.remove('hidden');
+      document.body.classList.add('no-scroll');
+    }
+    function closeModal(modal) {
+      modal.classList.add('hidden');
+      document.body.classList.remove('no-scroll');
+    }
+
+    function askForAmount(message, label = 'Amount (KES)') {
       return new Promise(resolve => {
         const modal = $('#prompt-modal');
         const form = $('#prompt-form');
         const input = $('#prompt-input');
         const finish = value => {
-          modal.classList.add('hidden');
+          closeModal(modal);
           document.removeEventListener('keydown', onKeyDown);
           resolve(value);
         };
@@ -183,8 +566,9 @@
           if (event.key === 'Escape') finish(null);
         };
         $('#prompt-message').textContent = message;
+        $('#prompt-label').textContent = label;
         input.value = '';
-        modal.classList.remove('hidden');
+        openModal(modal);
         document.addEventListener('keydown', onKeyDown);
         setTimeout(() => input.focus(), 0);
         form.onsubmit = event => {
@@ -195,7 +579,7 @@
       });
     }
 
-    function askForText(message, defaultValue = '') {
+    function askForText(message, defaultValue = '', label = 'Answer') {
       return new Promise(resolve => {
         const modal = $('#prompt-modal');
         const form = $('#prompt-form');
@@ -203,7 +587,7 @@
         const originalType = input.type;
         input.type = 'text';
         const finish = value => {
-          modal.classList.add('hidden');
+          closeModal(modal);
           input.type = originalType;
           document.removeEventListener('keydown', onKeyDown);
           resolve(value);
@@ -212,8 +596,9 @@
           if (event.key === 'Escape') finish(null);
         };
         $('#prompt-message').textContent = message;
+        $('#prompt-label').textContent = label;
         input.value = defaultValue;
-        modal.classList.remove('hidden');
+        openModal(modal);
         document.addEventListener('keydown', onKeyDown);
         setTimeout(() => input.focus(), 0);
         form.onsubmit = event => {
@@ -231,9 +616,11 @@
         const status = $('#status');
         if (!status) return;
         status.classList.toggle('offline', !state.online);
-        status.querySelector('span:last-child').textContent = state.online
-          ? `Online · ${state.queued} queued`
-          : `Offline · ${state.queued} queued`;
+        // Keep the pill short when there is nothing waiting — the queue count is
+        // only interesting when it is not zero.
+        status.querySelector('span:last-child').textContent = state.queued
+          ? `${state.online ? 'Online' : 'Offline'} · ${state.queued} queued`
+          : (state.online ? 'Online' : 'Offline');
         if (state.staff) {
           $('#staff').textContent = `${state.staff.name} · ${state.staff.role}`;
           if (!$('#app').classList.contains('hidden')) renderTabs(state.staff.role);
@@ -243,14 +630,17 @@
 
     function showLogin(error = '') {
       $('#app').classList.add('hidden');
+      $('#bottomnav').classList.add('hidden');
       $('#login').classList.remove('hidden');
       $('#login-error').textContent = error;
       $('#pin').value = '';
+      document.body.classList.remove('basket-open');
     }
 
     function showApp() {
       $('#login').classList.add('hidden');
       $('#app').classList.remove('hidden');
+      $('#bottomnav').classList.remove('hidden');
       renderTabs(sync.session?.staff?.role);
       render();
     }
@@ -259,9 +649,18 @@
       const tabs = [['sell', 'Sell'], ['stock', 'Stock']];
       if (role === 'owner') tabs.push(['money', 'Money'], ['dashboard', 'Dashboard'], ['team', 'Team']);
       $('#tabs').innerHTML = tabs.map(([id, label]) =>
-        `<button class="tab ${currentTab === id ? 'active' : ''}" data-tab="${id}">${label}</button>`).join('');
-      $('#tabs').querySelectorAll('[data-tab]').forEach(button => {
-        button.onclick = () => { currentTab = button.dataset.tab; renderTabs(role); render(); };
+        `<button class="tab ${currentTab === id ? 'active' : ''}" data-tab="${id}" ${currentTab === id ? 'aria-current="page"' : ''}>${label}</button>`).join('');
+      $('#bottomnav').innerHTML = tabs.map(([id, label]) =>
+        `<button class="navbtn ${currentTab === id ? 'active' : ''}" data-tab="${id}" ${currentTab === id ? 'aria-current="page"' : ''}>${icon(id)}<span>${label}</span></button>`).join('');
+      document.querySelectorAll('[data-tab]').forEach(button => {
+        button.onclick = () => {
+          currentTab = button.dataset.tab;
+          basketOpen = false;
+          document.body.classList.remove('basket-open');
+          window.scrollTo({ top: 0 });
+          renderTabs(role);
+          render();
+        };
       });
     }
 
@@ -271,7 +670,6 @@
     }
 
     function render() {
-      products = sync.getCatalogue ? products : products;
       if (currentTab === 'sell') renderSell();
       if (currentTab === 'stock') renderStock();
       if (currentTab === 'money') renderMoney();
@@ -296,37 +694,79 @@
       }
     }
 
+    function setBasketOpen(next) {
+      basketOpen = next;
+      document.body.classList.toggle('basket-open', next);
+    }
+
+    function stockKind(product) {
+      const qty = Number(product.on_hand);
+      return product.stock_status === 'finished' || qty <= 0 ? 'out' : product.stock_status === 'low' ? 'low' : '';
+    }
+    // Sell grid: the number is what the attendant needs.
+    function stockPill(product) {
+      const qty = Number(product.on_hand);
+      return `<span class="pill ${stockKind(product)}">${qty <= 0 ? 'Sold out' : `${qty} left`}</span>`;
+    }
+    // Stock table: the count already has its own column, so say the state instead.
+    function statusPill(product) {
+      const kind = stockKind(product);
+      return `<span class="pill ${kind || 'ok'}">${kind === 'out' ? 'Sold out' : kind === 'low' ? 'Running low' : 'In stock'}</span>`;
+    }
+
     function renderSell() {
       const cartItems = [...cart.values()];
       const total = cartItems.reduce((sum, line) => sum + line.qty * Number(line.sell_price), 0);
+      const count = cartItems.reduce((sum, line) => sum + line.qty, 0);
       if (amountReceivedTotal !== total) { amountReceived = total; amountReceivedTotal = total; }
       const receivedNum = Number(amountReceived);
       const balance = Math.max(0, total - (Number.isFinite(receivedNum) ? receivedNum : 0));
+      const list = visibleProducts();
       $('#view').innerHTML = `
         <div class="layout">
           <section class="card">
-            <div class="toolbar"><div><div class="eyebrow">Catalogue</div><h2>Pick pieces</h2></div><input id="search" placeholder="Search stock…" value="${escapeHtml(search)}"></div>
-            <div class="product-grid">${visibleProducts().map(product => `
+            <div class="card-head">
+              <div class="grow"><div class="eyebrow">Catalogue</div><h2>Pick pieces</h2></div>
+              <div class="search">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input id="search" type="search" placeholder="Search stock…" aria-label="Search stock" value="${escapeHtml(search)}">
+              </div>
+            </div>
+            <div class="product-grid">${list.map(product => `
               <button class="product" data-product="${product.product_id}" ${Number(product.on_hand) <= 0 ? 'disabled' : ''}>
-                <span class="muted">${escapeHtml(product.category)}</span><strong>${escapeHtml(product.name)}</strong>
-                <span class="price">${money(product.sell_price)}</span><br>
-                <small class="${product.stock_status === 'finished' ? 'stock-out' : product.stock_status === 'low' ? 'stock-low' : 'muted'}">${product.on_hand} in stock</small>
-              </button>`).join('') || '<div class="empty">No matching stock.</div>'}</div>
+                <span class="cat">${escapeHtml(product.category)}</span>
+                <span class="name">${escapeHtml(product.name)}</span>
+                <span class="price">${money(product.sell_price)}</span>
+                ${stockPill(product)}
+              </button>`).join('')}</div>
+            ${list.length ? '' : '<div class="empty">Nothing matches that search.</div>'}
           </section>
-          <aside class="card cart-card">
-            <div class="eyebrow">Current sale</div><h2>Basket</h2>
-            <div id="cart-lines">${cartItems.map(line => `
-              <div class="cart-row"><div><strong>${escapeHtml(line.name)}</strong><br><small class="muted">${money(line.sell_price)} each</small></div>
-                <div class="qty"><button data-minus="${line.product_id}">−</button><b>${line.qty}</b><button data-plus="${line.product_id}">+</button></div>
-                <b>${money(line.qty * line.sell_price)}</b></div>`).join('') || '<div class="empty">Tap an item to add it.</div>'}</div>
-            <div class="total"><span>Total</span><span>${money(total)}</span></div>
-            <label>Amount received (KES)<input id="amount-received" type="text" inputmode="decimal" value="${amountReceived}"></label>
-            ${balance > 0 ? `<div class="muted">Balance owed: ${money(balance)}</div>` : ''}
-            <label>Customer ${balance > 0 ? '(required for a sale on credit)' : '(optional)'}<input id="customer" placeholder="Name" value="${escapeHtml(customerName)}"></label>
-            <label>Payment<select id="method"><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="bank">Bank</option></select></label>
-            <button id="complete-sale" class="btn full" ${cartItems.length ? '' : 'disabled'}>Complete sale · ${money(total)}</button>
+
+          <aside class="card basket">
+            <button id="basket-close" class="icon-btn basket-close" type="button" aria-label="Close basket">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
+            <div><div class="eyebrow">Current sale</div><h2>Basket</h2></div>
+            <div>
+              <div class="cart-lines">${cartItems.map(line => `
+                <div class="cart-row">
+                  <div><div class="nm">${escapeHtml(line.name)}</div><div class="ea">${money(line.sell_price)} each</div></div>
+                  <div class="qty"><button data-minus="${line.product_id}" aria-label="Remove one ${escapeHtml(line.name)}">−</button><b>${line.qty}</b><button data-plus="${line.product_id}" aria-label="Add one ${escapeHtml(line.name)}">+</button></div>
+                  <div class="line-total">${money(line.qty * line.sell_price)}</div>
+                </div>`).join('') || '<div class="empty">Tap an item to add it.</div>'}</div>
+              <div class="total"><span class="t-k">Total</span><span class="t-v">${money(total)}</span></div>
+              <label class="field"><span>Amount received (KES)</span><input id="amount-received" type="text" inputmode="decimal" value="${amountReceived}"></label>
+              ${balance > 0 ? `<div class="balance-note"><span>Balance owed</span><span>${money(balance)}</span></div>` : ''}
+              <label class="field"><span>Customer ${balance > 0 ? '<span class="hint">required on credit</span>' : '<span class="hint">optional</span>'}</span><input id="customer" placeholder="Name" value="${escapeHtml(customerName)}"></label>
+              <label class="field"><span>Payment</span><select id="method"><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="bank">Bank</option></select></label>
+              <button id="complete-sale" class="btn full" ${cartItems.length ? '' : 'disabled'}>Complete sale · ${money(total)}</button>
+            </div>
           </aside>
-        </div>`;
+        </div>
+        ${count ? `<div class="basket-bar">
+          <div><div class="bb-k">${count} item${count === 1 ? '' : 's'}</div><div class="bb-v">${money(total)}</div></div>
+          <button id="open-basket" class="btn">Checkout</button>
+        </div>` : ''}`;
       $('#search').oninput = event => { search = event.target.value; renderSellPreservingFocus(); };
       $('#amount-received').oninput = event => { amountReceived = event.target.value; renderSellPreservingFocus(); };
       $('#customer').oninput = event => { customerName = event.target.value; renderSellPreservingFocus(); };
@@ -334,6 +774,10 @@
       $('#view').querySelectorAll('[data-plus]').forEach(button => button.onclick = () => changeQty(button.dataset.plus, 1));
       $('#view').querySelectorAll('[data-minus]').forEach(button => button.onclick = () => changeQty(button.dataset.minus, -1));
       $('#complete-sale').onclick = completeSale;
+      $('#basket-close').onclick = () => { setBasketOpen(false); };
+      const open = $('#open-basket');
+      if (open) open.onclick = () => { setBasketOpen(true); };
+      document.body.classList.toggle('basket-open', basketOpen && count > 0);
     }
 
     function addToCart(productId) {
@@ -350,6 +794,7 @@
       if (!line) return;
       const next = line.qty + delta;
       if (next <= 0) cart.delete(productId); else if (next <= Number(line.on_hand)) line.qty = next;
+      if (!cart.size) setBasketOpen(false);
       renderSell();
     }
 
@@ -380,6 +825,7 @@
       customerName = '';
       amountReceived = 0;
       amountReceivedTotal = null;
+      setBasketOpen(false);
       toast(navigator.onLine ? 'Sale queued and syncing.' : 'Sale saved on this phone. It will sync when you are online.');
       renderSell();
     }
@@ -388,27 +834,36 @@
       const role = sync.session?.staff?.role;
       $('#view').innerHTML = `
         <section class="card">
-          <div class="toolbar"><div><div class="eyebrow">Stock ledger</div><h2>What is on the shelf</h2></div>${shiftOpen
-            ? '<button id="close-shift" class="btn secondary">Close shift</button>'
-            : '<button id="open-shift" class="btn secondary">Open shift</button>'}</div>
-          <div class="table-wrap"><table><thead><tr><th>Item</th><th>Category</th><th>On hand</th><th>Status</th>${role === 'owner' ? '<th>Cost</th>' : ''}</tr></thead><tbody>
-          ${products.map(product => `<tr><td><strong>${escapeHtml(product.name)}</strong></td><td>${escapeHtml(product.category)}</td><td>${product.on_hand}</td><td>${escapeHtml(product.stock_status)}</td>${role === 'owner' ? `<td>${money(product.avg_cost)}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+          <div class="card-head">
+            <div class="grow"><div class="eyebrow">Stock ledger</div><h2>What is on the shelf</h2></div>
+            ${shiftOpen
+              ? '<button id="close-shift" class="btn secondary">Close shift</button>'
+              : '<button id="open-shift" class="btn secondary">Open shift</button>'}
+          </div>
+          <div class="table-wrap stack-sm"><table><thead><tr><th>Item</th><th>Category</th><th class="t-num">On hand</th><th>Status</th>${role === 'owner' ? '<th class="t-num">Cost</th>' : ''}</tr></thead><tbody>
+          ${products.map(product => `<tr>
+            <td data-label="Item"><span class="nm">${escapeHtml(product.name)}</span></td>
+            <td data-label="Category">${escapeHtml(product.category)}</td>
+            <td data-label="On hand" class="t-num">${product.on_hand}</td>
+            <td data-label="Status">${statusPill(product)}</td>
+            ${role === 'owner' ? `<td data-label="Cost" class="t-num">${money(product.avg_cost)}</td>` : ''}
+          </tr>`).join('')}</tbody></table></div>
         </section>
-        ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Record stock movement</h2><div class="row">
-          <select id="movement-product">${products.map(p => `<option value="${p.product_id}">${escapeHtml(p.name)}</option>`).join('')}</select>
-          <select id="movement-type"><option value="delivery">Delivery</option><option value="write_off">Write-off</option></select>
-          <input id="movement-qty" type="number" min="1" placeholder="Quantity">
-          <input id="movement-cost" type="number" min="0" placeholder="Unit cost (delivery)">
+        ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Record stock movement</h2><div class="form-grid">
+          <label class="field"><span>Product</span><select id="movement-product">${products.map(p => `<option value="${p.product_id}">${escapeHtml(p.name)}</option>`).join('')}</select></label>
+          <label class="field"><span>Movement</span><select id="movement-type"><option value="delivery">Delivery</option><option value="write_off">Write-off</option></select></label>
+          <label class="field"><span>Quantity</span><input id="movement-qty" type="number" min="1" placeholder="0"></label>
+          <label class="field"><span>Unit cost <span class="hint">delivery only</span></span><input id="movement-cost" type="number" min="0" placeholder="KES"></label>
           <button id="record-movement" class="btn">Save movement</button></div></section>` : ''}
-        ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Add a new product</h2><div class="row">
-          <input id="new-product-name" placeholder="Name (e.g. Denim Jackets)">
-          <input id="new-product-category" placeholder="Category (e.g. Jackets)">
-          <input id="new-product-price" type="number" min="0" step="0.01" placeholder="Sell price">
-          <input id="new-product-reorder" type="number" min="0" placeholder="Reorder level">
-          <input id="new-product-qty" type="number" min="0" placeholder="Opening quantity (optional)">
-          <input id="new-product-cost" type="number" min="0" step="0.01" placeholder="Unit cost (if adding stock)">
+        ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Add a new product</h2><div class="form-grid">
+          <label class="field"><span>Name</span><input id="new-product-name" placeholder="e.g. Denim Jackets"></label>
+          <label class="field"><span>Category</span><input id="new-product-category" placeholder="e.g. Jackets"></label>
+          <label class="field"><span>Sell price</span><input id="new-product-price" type="number" min="0" step="0.01" placeholder="KES"></label>
+          <label class="field"><span>Reorder level</span><input id="new-product-reorder" type="number" min="0" placeholder="0"></label>
+          <label class="field"><span>Opening quantity <span class="hint">optional</span></span><input id="new-product-qty" type="number" min="0" placeholder="0"></label>
+          <label class="field"><span>Unit cost <span class="hint">if adding stock</span></span><input id="new-product-cost" type="number" min="0" step="0.01" placeholder="KES"></label>
           <button id="add-product" class="btn">Add product</button></div></section>` : ''}
-        ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Manage products</h2><div id="manage-products-wrap"><div class="empty">Loading products…</div></div></section>` : ''}`;
+        ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Manage products</h2><div id="manage-products-wrap"><div class="skeleton"><i></i><i></i><i></i></div></div></section>` : ''}`;
       if (shiftOpen) $('#close-shift').onclick = closeShift; else $('#open-shift').onclick = openShiftFromStock;
       if (role === 'owner') $('#record-movement').onclick = recordMovement;
       if (role === 'owner') $('#add-product').onclick = addNewProduct;
@@ -420,9 +875,13 @@
       if (!wrap) return;
       try {
         manageProducts = await sync.listProducts();
-        wrap.innerHTML = manageProducts.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Category</th><th>Status</th><th></th></tr></thead><tbody>
-          ${manageProducts.map(product => `<tr><td><strong>${escapeHtml(product.name)}</strong></td><td>${escapeHtml(product.category)}</td><td>${product.active ? 'Active' : 'Deactivated'}</td>
-            <td><button class="btn ${product.active ? 'danger' : 'secondary'}" data-toggle-product="${product.id}" data-active="${product.active}">${product.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('')}
+        wrap.innerHTML = manageProducts.length ? `<div class="table-wrap stack-sm"><table><thead><tr><th>Name</th><th>Category</th><th>Status</th><th></th></tr></thead><tbody>
+          ${manageProducts.map(product => `<tr>
+            <td data-label="Name"><span class="nm">${escapeHtml(product.name)}</span></td>
+            <td data-label="Category">${escapeHtml(product.category)}</td>
+            <td data-label="Status"><span class="pill ${product.active ? 'ok' : ''}">${product.active ? 'Active' : 'Deactivated'}</span></td>
+            <td data-label="" class="t-actions"><div class="row"><button class="btn small ${product.active ? 'ghost' : 'secondary'}" data-toggle-product="${product.id}" data-active="${product.active}">${product.active ? 'Deactivate' : 'Reactivate'}</button></div></td>
+          </tr>`).join('')}
         </tbody></table></div>` : '<div class="empty">No products yet.</div>';
         wrap.querySelectorAll('[data-toggle-product]').forEach(button => button.onclick = () => toggleProductActive(button.dataset.toggleProduct, button.dataset.active !== 'true'));
       } catch (error) { wrap.innerHTML = `<div class="error">${escapeHtml(error.message)}</div>`; }
@@ -476,7 +935,7 @@
     }
 
     async function closeShift() {
-      const counted = await askForAmount('Counted cash (KES). Expected cash is hidden from attendants.');
+      const counted = await askForAmount('Count the cash in the drawer and enter it. Expected cash is hidden from attendants.', 'Counted cash (KES)');
       if (counted === null) return;
       try {
         await sync.closeShift(counted);
@@ -487,7 +946,7 @@
     }
 
     async function openShiftFromStock() {
-      const opening = await askForAmount('Opening float in KES (leave blank for zero). This starts a new shift.');
+      const opening = await askForAmount('This starts a new shift. Leave blank for zero.', 'Opening float (KES)');
       if (opening === null) return;
       try {
         await sync.openShift(opening || 0);
@@ -498,23 +957,58 @@
     }
 
     async function renderMoney() {
-      $('#view').innerHTML = '<section class="card"><div class="empty">Loading money view…</div></section>';
+      $('#view').innerHTML = skeleton();
       try {
         const dashboard = await sync.dashboard();
         const latest = dashboard.months?.[0] || {};
         const totalOwed = (dashboard.debtors || []).reduce((sum, row) => sum + Number(row.balance), 0);
         const netSavings = Number(latest.net_after_bills || 0);
-        $('#view').innerHTML = `<section class="card"><div class="eyebrow">Owner only</div><h2>Money</h2><div class="metric-grid">
-          <div class="metric">Latest sales<b>${money(latest.sales)}</b></div><div class="metric">Collected<b>${money(latest.cash_collected)}</b></div><div class="metric">Gross profit<b>${money(latest.gross_profit)}</b></div><div class="metric">Unpaid bills<b>${money(latest.bills_unpaid)}</b></div><div class="metric">Total owed<b>${money(totalOwed)}</b></div><div class="metric">Net savings<b>${money(netSavings)}</b></div></div>
-          <h3>Debtors</h3>${dashboard.debtors?.length ? `<div class="table-wrap"><table><tr><th>Customer</th><th>Total</th><th>Paid</th><th>Balance</th><th></th></tr>${dashboard.debtors.map(row => `<tr><td>${escapeHtml(row.customer_name || 'Walk-in')}</td><td>${money(row.total)}</td><td>${money(row.paid)}</td><td>${money(row.balance)}</td><td><div class="row"><span class="muted">Owes ${money(row.balance)}</span><select><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="bank">Bank</option></select><input type="text" inputmode="decimal" placeholder="Amount (KES)"><button class="btn ghost" data-pay="${row.sale_id}" data-balance="${row.balance}">Record payment</button></div></td></tr>`).join('')}</table></div>` : '<div class="empty">No outstanding debts.</div>'}
-          <h3 class="section-gap">Bills</h3>${dashboard.unpaid_bills?.length ? `<div class="table-wrap"><table><tr><th>Bill</th><th>Amount</th><th>Due date</th><th></th></tr>${dashboard.unpaid_bills.map(row => `<tr><td>${escapeHtml(row.name)}</td><td>${money(row.amount)}</td><td>${escapeHtml(row.due_date)}</td><td><button class="btn ghost" data-bill="${row.id}">Mark paid</button></td></tr>`).join('')}</table></div>` : '<div class="empty">No unpaid bills.</div>'}</section>
-        <section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Add a bill</h2><div class="row">
-          <input id="new-bill-name" placeholder="Bill name (e.g. Rent)">
-          <input id="new-bill-amount" type="text" inputmode="decimal" placeholder="Amount (KES)">
-          <input id="new-bill-due" type="date">
+        const today = new Date().toISOString().slice(0, 10);
+        $('#view').innerHTML = `<section class="card">
+          <div class="eyebrow">Owner only</div><h2>Money</h2>
+          <div class="stat-grid cols-3">
+            <div class="stat is-key"><span class="k">Latest sales</span><span class="v">${money(latest.sales)}</span></div>
+            <div class="stat"><span class="k">Collected</span><span class="v">${money(latest.cash_collected)}</span></div>
+            <div class="stat is-pos"><span class="k">Gross profit</span><span class="v">${money(latest.gross_profit)}</span></div>
+            <div class="stat is-warn"><span class="k">Unpaid bills</span><span class="v">${money(latest.bills_unpaid)}</span></div>
+            <div class="stat is-warn"><span class="k">Owed to you</span><span class="v">${money(totalOwed)}</span></div>
+            <div class="stat ${netSavings < 0 ? 'is-neg' : 'is-pos'}"><span class="k">Net savings</span><span class="v">${money(netSavings)}</span></div>
+          </div>
+
+          <h3 class="section-gap">Debtors</h3>
+          ${dashboard.debtors?.length ? `<div class="rows">${dashboard.debtors.map(row => `
+            <div class="rowcard">
+              <div class="rowcard-head">
+                <div>
+                  <div class="who">${escapeHtml(row.customer_name || 'Walk-in')}</div>
+                  <div class="meta">${money(row.total)} total · ${money(row.paid)} paid</div>
+                </div>
+                <div class="owes">${money(row.balance)}</div>
+              </div>
+              <div class="pay-form" data-pay-form>
+                <select aria-label="Payment method"><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="bank">Bank</option></select>
+                <input type="text" inputmode="decimal" placeholder="Amount (KES)" aria-label="Amount received">
+                <button class="btn secondary" data-pay="${row.sale_id}" data-balance="${row.balance}">Record payment</button>
+              </div>
+            </div>`).join('')}</div>` : '<div class="empty">No outstanding debts.</div>'}
+
+          <h3 class="section-gap">Unpaid bills</h3>
+          ${dashboard.unpaid_bills?.length ? `<div class="rows">${dashboard.unpaid_bills.map(row => `
+            <div class="bill-row">
+              <div>
+                <div class="nm">${escapeHtml(row.name)}</div>
+                <div class="due ${row.due_date < today ? 'overdue' : ''}">Due ${escapeHtml(row.due_date)}${row.due_date < today ? ' · overdue' : ''}</div>
+              </div>
+              <div class="row"><span class="amt">${money(row.amount)}</span><button class="btn ghost small" data-bill="${row.id}">Mark paid</button></div>
+            </div>`).join('')}</div>` : '<div class="empty">No unpaid bills.</div>'}
+        </section>
+        <section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Add a bill</h2><div class="form-grid">
+          <label class="field"><span>Bill name</span><input id="new-bill-name" placeholder="e.g. Rent"></label>
+          <label class="field"><span>Amount (KES)</span><input id="new-bill-amount" type="text" inputmode="decimal" placeholder="0"></label>
+          <label class="field"><span>Due date</span><input id="new-bill-due" type="date"></label>
           <button id="add-bill" class="btn">Add bill</button></div></section>`;
         $('#view').querySelectorAll('[data-pay]').forEach(button => button.onclick = () => {
-          const row = button.parentElement;
+          const row = button.closest('[data-pay-form]');
           recordDebtPayment(button.dataset.pay, row.querySelector('select').value, row.querySelector('input').value, Number(button.dataset.balance));
         });
         $('#view').querySelectorAll('[data-bill]').forEach(button => button.onclick = () => payBill(button.dataset.bill));
@@ -558,7 +1052,7 @@
     }
 
     async function renderDashboard() {
-      $('#view').innerHTML = '<section class="card"><div class="empty">Loading dashboard…</div></section>';
+      $('#view').innerHTML = skeleton();
       try {
         const dashboard = await sync.dashboard();
         const months = dashboard.months || [];
@@ -566,31 +1060,72 @@
         const MONTH_ABBR = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
         const monthLabel = period => { const [y, m] = period.split('-'); return `${MONTH_ABBR[Number(m) - 1]}-${y.slice(2)}`; };
         const pct = value => value === null ? '—' : `${(value * 100).toFixed(1)}%`;
-        $('#view').innerHTML = `<section class="card"><div class="eyebrow">Owner only</div><h2>Dashboard</h2><div class="metric-grid"><div class="metric">Stock at cost<b>${money(dashboard.stock?.cost)}</b></div><div class="metric">Stock at retail<b>${money(dashboard.stock?.retail)}</b></div><div class="metric">Capital stuck<b>${money(dashboard.capital_stuck)}</b></div><div class="metric">Unpaid bills<b>${money((dashboard.unpaid_bills || []).reduce((sum, bill) => sum + Number(bill.amount), 0))}</b></div></div>
-          <h3>Slow movers</h3>${dashboard.slow_movers?.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>On hand</th><th>Days cover</th><th>Cost held</th></tr>${dashboard.slow_movers.map(row => `<tr><td>${escapeHtml(row.name)}</td><td>${row.on_hand}</td><td>${row.days_of_cover ?? '∞'}</td><td>${money(row.stock_value_cost)}</td></tr>`).join('')}</table></div>` : '<div class="empty">No slow movers.</div>'}
-          <h3 class="section-gap">Monthly summary</h3>${months.length ? `<div class="table-wrap"><table><tr><th>Month</th><th>Total Sales</th><th>Cost of Goods</th><th>Gross Profit</th><th>Total Bills</th><th>Net Savings</th><th>Savings Margin</th></tr>${months.map(row => `<tr><td>${escapeHtml(monthLabel(row.period))}</td><td>${money(row.sales)}</td><td>${money(row.cost_of_goods)}</td><td>${money(row.gross_profit)}</td><td>${money(row.bills)}</td><td>${money(row.net_after_bills)}</td><td>${pct(Number(row.sales) ? row.net_after_bills / row.sales : null)}</td></tr>`).join('')}<tr><td><strong>TOTAL</strong></td><td><strong>${money(sum('sales'))}</strong></td><td><strong>${money(sum('cost_of_goods'))}</strong></td><td><strong>${money(sum('gross_profit'))}</strong></td><td><strong>${money(sum('bills'))}</strong></td><td><strong>${money(sum('net_after_bills'))}</strong></td><td></td></tr></table></div>` : '<div class="empty">No monthly data yet.</div>'}</section>`;
+        const signed = value => `<span class="${Number(value) < 0 ? 't-neg' : 't-pos'}">${money(value)}</span>`;
+        const billsTotal = (dashboard.unpaid_bills || []).reduce((total, bill) => total + Number(bill.amount), 0);
+        $('#view').innerHTML = `<section class="card">
+          <div class="eyebrow">Owner only</div><h2>Dashboard</h2>
+          <div class="stat-grid">
+            <div class="stat is-key"><span class="k">Stock at cost</span><span class="v">${money(dashboard.stock?.cost)}</span><span class="s">What you paid for it</span></div>
+            <div class="stat"><span class="k">Stock at retail</span><span class="v">${money(dashboard.stock?.retail)}</span><span class="s">What it sells for</span></div>
+            <div class="stat is-warn"><span class="k">Capital stuck</span><span class="v">${money(dashboard.capital_stuck)}</span><span class="s">Slow-moving stock</span></div>
+            <div class="stat is-warn"><span class="k">Unpaid bills</span><span class="v">${money(billsTotal)}</span></div>
+          </div>
+
+          <h3 class="section-gap">Slow movers</h3>
+          ${dashboard.slow_movers?.length ? `<div class="table-wrap stack-sm"><table><thead><tr><th>Item</th><th class="t-num">On hand</th><th class="t-num">Days cover</th><th class="t-num">Cost held</th></tr></thead><tbody>
+          ${dashboard.slow_movers.map(row => `<tr>
+            <td data-label="Item"><span class="nm">${escapeHtml(row.name)}</span></td>
+            <td data-label="On hand" class="t-num">${row.on_hand}</td>
+            <td data-label="Days cover" class="t-num">${row.days_of_cover ?? '∞'}</td>
+            <td data-label="Cost held" class="t-num">${money(row.stock_value_cost)}</td>
+          </tr>`).join('')}</tbody></table></div>` : '<div class="empty">No slow movers.</div>'}
+
+          <h3 class="section-gap">Monthly summary</h3>
+          ${months.length ? `<div class="table-wrap stack-sm"><table><thead><tr><th>Month</th><th class="t-num">Sales</th><th class="t-num">Cost of goods</th><th class="t-num">Gross profit</th><th class="t-num">Bills</th><th class="t-num">Net savings</th><th class="t-num">Margin</th></tr></thead><tbody>
+          ${months.map(row => `<tr>
+            <td data-label="Month"><span class="nm">${escapeHtml(monthLabel(row.period))}</span></td>
+            <td data-label="Sales" class="t-num">${money(row.sales)}</td>
+            <td data-label="Cost of goods" class="t-num">${money(row.cost_of_goods)}</td>
+            <td data-label="Gross profit" class="t-num">${money(row.gross_profit)}</td>
+            <td data-label="Bills" class="t-num">${money(row.bills)}</td>
+            <td data-label="Net savings" class="t-num">${signed(row.net_after_bills)}</td>
+            <td data-label="Margin" class="t-num">${pct(Number(row.sales) ? row.net_after_bills / row.sales : null)}</td>
+          </tr>`).join('')}
+          <tr class="is-total">
+            <td data-label="Month">Total</td>
+            <td data-label="Sales" class="t-num">${money(sum('sales'))}</td>
+            <td data-label="Cost of goods" class="t-num">${money(sum('cost_of_goods'))}</td>
+            <td data-label="Gross profit" class="t-num">${money(sum('gross_profit'))}</td>
+            <td data-label="Bills" class="t-num">${money(sum('bills'))}</td>
+            <td data-label="Net savings" class="t-num">${signed(sum('net_after_bills'))}</td>
+            <td data-label="Margin" class="t-num">${pct(sum('sales') ? sum('net_after_bills') / sum('sales') : null)}</td>
+          </tr></tbody></table></div>` : '<div class="empty">No monthly data yet.</div>'}
+        </section>`;
       } catch (error) { $('#view').innerHTML = `<section class="card"><div class="error">${escapeHtml(error.message)}</div></section>`; }
     }
 
     async function renderTeam() {
-      $('#view').innerHTML = '<section class="card"><div class="empty">Loading team…</div></section>';
+      $('#view').innerHTML = skeleton();
       try {
         const staff = await sync.listStaff();
         $('#view').innerHTML = `<section class="card"><div class="eyebrow">Owner only</div><h2>Attendants</h2>
-          ${staff.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Phone</th><th>Status</th><th></th></tr></thead><tbody>
-            ${staff.map(person => `<tr><td><strong>${escapeHtml(person.name)}</strong></td><td>${escapeHtml(person.phone)}</td><td>${person.active ? 'Active' : 'Deactivated'}</td>
-              <td><div class="row">
-                <button class="btn ghost" data-edit="${person.id}" data-name="${escapeHtml(person.name)}" data-phone="${escapeHtml(person.phone)}">Edit</button>
-                <button class="btn ghost" data-reset="${person.id}">Reset PIN</button>
-                <button class="btn ${person.active ? 'danger' : 'secondary'}" data-toggle="${person.id}" data-active="${person.active}">${person.active ? 'Deactivate' : 'Reactivate'}</button>
-                <button class="btn danger" data-delete="${person.id}" data-name="${escapeHtml(person.name)}">Delete</button>
+          ${staff.length ? `<div class="table-wrap stack-sm"><table><thead><tr><th>Name</th><th>Phone</th><th>Status</th><th></th></tr></thead><tbody>
+            ${staff.map(person => `<tr>
+              <td data-label="Name"><span class="nm">${escapeHtml(person.name)}</span></td>
+              <td data-label="Phone">${escapeHtml(person.phone)}</td>
+              <td data-label="Status"><span class="pill ${person.active ? 'ok' : ''}">${person.active ? 'Active' : 'Deactivated'}</span></td>
+              <td data-label="" class="t-actions"><div class="row">
+                <button class="btn ghost small" data-edit="${person.id}" data-name="${escapeHtml(person.name)}" data-phone="${escapeHtml(person.phone)}">Edit</button>
+                <button class="btn ghost small" data-reset="${person.id}">Reset PIN</button>
+                <button class="btn small ${person.active ? 'ghost' : 'secondary'}" data-toggle="${person.id}" data-active="${person.active}">${person.active ? 'Deactivate' : 'Reactivate'}</button>
+                <button class="btn danger small" data-delete="${person.id}" data-name="${escapeHtml(person.name)}">Delete</button>
               </div></td></tr>`).join('')}
           </tbody></table></div>` : '<div class="empty">No attendants yet.</div>'}
         </section>
-        <section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Add an attendant</h2><div class="row">
-          <input id="new-staff-name" placeholder="Name">
-          <input id="new-staff-phone" inputmode="tel" placeholder="Phone (254700000000)">
-          <input id="new-staff-pin" class="pin" inputmode="numeric" maxlength="6" placeholder="Starting PIN">
+        <section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Add an attendant</h2><div class="form-grid">
+          <label class="field"><span>Name</span><input id="new-staff-name" placeholder="Full name"></label>
+          <label class="field"><span>Phone</span><input id="new-staff-phone" inputmode="tel" placeholder="254700000000"></label>
+          <label class="field"><span>Starting PIN</span><input id="new-staff-pin" inputmode="numeric" maxlength="6" placeholder="4 to 6 digits"></label>
           <button id="add-staff" class="btn">Add attendant</button></div></section>`;
         $('#view').querySelectorAll('[data-edit]').forEach(button => button.onclick = () => editAttendant(button.dataset.edit, button.dataset.name, button.dataset.phone));
         $('#view').querySelectorAll('[data-reset]').forEach(button => button.onclick = () => resetAttendantPin(button.dataset.reset));
@@ -615,10 +1150,10 @@
     }
 
     async function editAttendant(staffId, currentName, currentPhone) {
-      const name = await askForText('Attendant name', currentName);
+      const name = await askForText('Update this attendant’s details.', currentName, 'Attendant name');
       if (name === null) return;
       if (!name) return toast('Name cannot be blank.');
-      const phone = await askForText('Attendant phone number', currentPhone);
+      const phone = await askForText('They will use this number to sign in.', currentPhone, 'Attendant phone number');
       if (phone === null) return;
       if (!/^\+?[0-9]{9,15}$/.test(phone)) return toast('Enter a valid phone number.');
       try {
@@ -629,7 +1164,7 @@
     }
 
     async function deleteAttendant(staffId, name) {
-      const confirmed = await askForText(`Type DELETE to remove ${name} permanently. This cannot be undone.`);
+      const confirmed = await askForText(`This removes ${name} permanently and cannot be undone.`, '', 'Type DELETE to confirm');
       if (confirmed === null) return;
       if (confirmed.trim().toUpperCase() !== 'DELETE') return toast('Not deleted — you must type DELETE to confirm.');
       try {
@@ -640,7 +1175,7 @@
     }
 
     async function resetAttendantPin(staffId) {
-      const pin = await askForAmount('New PIN for this attendant (4 to 6 digits).');
+      const pin = await askForText('Give this attendant a new starting PIN.', '', 'New PIN (4 to 6 digits)');
       if (pin === null) return;
       if (!/^[0-9]{4,6}$/.test(pin)) return toast('PIN must be 4 to 6 digits.');
       try { await sync.resetStaffPin(staffId, pin); toast('PIN reset. Tell the attendant their new PIN.'); }
@@ -654,13 +1189,13 @@
 
     async function editOwnProfile() {
       const staff = sync.session?.staff || {};
-      const name = await askForText('Your name', staff.name || '');
+      const name = await askForText('Update your own details.', staff.name || '', 'Your name');
       if (name === null) return;
       if (!name) return toast('Name cannot be blank.');
-      const phone = await askForText('Your phone number (used to sign in)', staff.phone || '');
+      const phone = await askForText('You will use this number to sign in.', staff.phone || '', 'Your phone number');
       if (phone === null) return;
       if (!/^\+?[0-9]{9,15}$/.test(phone)) return toast('Enter a valid phone number.');
-      const currentPin = await askForText('Enter your current PIN to confirm this change');
+      const currentPin = await askForText('Confirm this change with your PIN.', '', 'Current PIN');
       if (currentPin === null) return;
       try {
         await sync.updateOwnProfile({ name, phone, currentPin });
@@ -675,9 +1210,9 @@
       $('#pin-error').textContent = '';
       $('#pin-current').value = '';
       $('#pin-new').value = '';
-      modal.classList.remove('hidden');
+      openModal(modal);
       setTimeout(() => $('#pin-current').focus(), 0);
-      const close = () => modal.classList.add('hidden');
+      const close = () => closeModal(modal);
       $('#pin-cancel').onclick = close;
       form.onsubmit = async event => {
         event.preventDefault();
@@ -693,6 +1228,20 @@
       };
     }
 
+    /* ---------- account menu ---------- */
+    function setMenuOpen(open) {
+      $('#menu').classList.toggle('hidden', !open);
+      $('#menu-toggle').setAttribute('aria-expanded', String(open));
+    }
+    $('#menu-toggle').onclick = event => {
+      event.stopPropagation();
+      setMenuOpen($('#menu').classList.contains('hidden'));
+    };
+    document.addEventListener('click', event => {
+      if (!event.target.closest('.menu-wrap')) setMenuOpen(false);
+    });
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') setMenuOpen(false); });
+
     $('#login-form').onsubmit = async event => {
       event.preventDefault();
       $('#login-error').textContent = '';
@@ -702,7 +1251,7 @@
         showApp();
         shiftOpen = await sync.hasOpenShift();
         if (!shiftOpen) {
-          const opening = await askForAmount('Opening float in KES (leave blank for zero). This starts your shift for the day.');
+          const opening = await askForAmount('This starts your shift for the day. Leave blank for zero.', 'Opening float (KES)');
           if (opening !== null) {
             try { await sync.openShift(opening || 0); shiftOpen = true; } catch (error) { toast(error.message); }
           }
@@ -711,10 +1260,11 @@
         if (!(error instanceof AuthExpiredError)) $('#login-error').textContent = error.message;
       }
     };
-    $('#logout').onclick = () => { sync.logout(); showLogin(); };
-    $('#change-pin').onclick = openChangePinModal;
-    $('#edit-profile').onclick = editOwnProfile;
+    $('#logout').onclick = () => { setMenuOpen(false); sync.logout(); showLogin(); };
+    $('#change-pin').onclick = () => { setMenuOpen(false); openChangePinModal(); };
+    $('#edit-profile').onclick = () => { setMenuOpen(false); editOwnProfile(); };
 
+    /* ---------- theme ---------- */
     function getStoredTheme() {
       try { return localStorage.getItem('gt-theme'); } catch (error) { return null; }
     }
@@ -723,21 +1273,24 @@
       if (stored === 'dark' || stored === 'light') return stored;
       return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     }
+    const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>';
+    const MOON = '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z"/>';
     function updateThemeUI(theme) {
       const toggle = $('#theme-toggle');
       if (!toggle) return;
       const isDark = theme === 'dark';
       toggle.setAttribute('aria-checked', String(isDark));
-      toggle.querySelector('.theme-toggle-knob').textContent = isDark ? '🌙' : '☀️';
+      const svg = toggle.querySelector('svg');
+      if (svg) svg.innerHTML = isDark ? MOON : SUN;
       const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', isDark ? '#0d1512' : '#102a22');
+      if (meta) meta.setAttribute('content', isDark ? '#0b1210' : '#0f3b2c');
     }
     function applyTheme(theme, persist) {
       document.documentElement.setAttribute('data-theme', theme);
       if (persist) { try { localStorage.setItem('gt-theme', theme); } catch (error) {} }
       updateThemeUI(theme);
     }
-    $('#theme-toggle').onclick = () => applyTheme(effectiveTheme() === 'dark' ? 'light' : 'dark', true);
+    $('#theme-toggle').onclick = event => { event.stopPropagation(); applyTheme(effectiveTheme() === 'dark' ? 'light' : 'dark', true); };
     updateThemeUI(effectiveTheme());
     if (window.matchMedia) {
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
