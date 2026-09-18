@@ -102,12 +102,22 @@ WITH months AS (
   SELECT date_trunc('month', occurred_at)::date AS period FROM sale WHERE shop_id = current_shop()
   UNION SELECT period FROM bill WHERE shop_id = current_shop()
   UNION SELECT date_trunc('month', occurred_at)::date FROM stock_movement WHERE shop_id = current_shop()
+  UNION SELECT date_trunc('month', received_at)::date FROM payment WHERE shop_id = current_shop()
 ),
 s AS (
   SELECT date_trunc('month', occurred_at)::date AS period,
          SUM(total) AS sales, SUM(cost_of_goods) AS cogs, SUM(gross_profit) AS profit,
-         SUM(paid) AS collected, COUNT(*) AS orders
+         COUNT(*) AS orders
   FROM v_sale_totals WHERE status='complete'
+  GROUP BY 1
+),
+-- Cash collected is tracked by when the money actually arrived (payment.received_at),
+-- not by the month of the original sale - a debt paid off next month belongs to
+-- next month's collected figure, not the month it was sold.
+c AS (
+  SELECT date_trunc('month', received_at)::date AS period,
+         SUM(amount) AS collected
+  FROM payment WHERE shop_id = current_shop()
   GROUP BY 1
 ),
 b AS (
@@ -124,14 +134,15 @@ SELECT m.period,
        COALESCE(s.sales,0)      AS sales,
        COALESCE(s.cogs,0)       AS cost_of_goods,
        COALESCE(s.profit,0)     AS gross_profit,
-       COALESCE(s.collected,0)  AS cash_collected,
+       COALESCE(c.collected,0)  AS cash_collected,
        COALESCE(s.orders,0)     AS orders,
        COALESCE(b.bills,0)      AS bills,
        COALESCE(b.bills_unpaid,0) AS bills_unpaid,
        COALESCE(k.stock_spend,0)  AS stock_spend,
        COALESCE(s.profit,0) - COALESCE(b.bills,0) AS net_after_bills
 FROM months m
-LEFT JOIN s USING (period) LEFT JOIN b USING (period) LEFT JOIN k USING (period)
+LEFT JOIN s USING (period) LEFT JOIN c USING (period)
+LEFT JOIN b USING (period) LEFT JOIN k USING (period)
 ORDER BY m.period DESC;
 
 -- ---------------------------------------------------------------- shifts
