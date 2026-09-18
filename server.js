@@ -394,6 +394,13 @@ app.post('/sync', { preHandler: [app.auth] }, async (req, reply) => {
             return { sale_id: rows[0].id };
           }
           case 'payment': {           // clearing a debt later
+            const replay = await c.query(`SELECT 1 FROM payment WHERE client_uuid=$1`, [op.client_uuid]);
+            if (!replay.rowCount) {
+              const sale = await c.query(`SELECT status FROM sale WHERE id=$1`, [op.sale_id]);
+              if (sale.rows[0]?.status === 'void') {
+                throw Object.assign(new Error('That sale was voided, so it cannot take a payment'), { code: 'P0001' });
+              }
+            }
             const { rows } = await c.query(
               `INSERT INTO payment (sale_id, client_uuid, method, amount, staff_id, shift_id, mpesa_ref)
                VALUES ($1,$2,$3,$4,$5,

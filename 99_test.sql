@@ -115,6 +115,16 @@ BEGIN
   SELECT cash_collected INTO v_coll FROM v_month_pnl WHERE period='2026-08-01';
   RAISE NOTICE '%  the voided sale''s payment leaves cash collected (% to %)',
     CASE WHEN v_coll = v_coll_before - 2000 THEN 'PASS' ELSE 'FAIL' END, v_coll_before, v_coll;
+  DECLARE v_shift uuid; v_cash numeric; v_orders bigint;
+  BEGIN
+    INSERT INTO shift (staff_id, opening_float, closed_at, counted_cash)
+    VALUES ('11111111-1111-1111-1111-111111111111', 0, now(), 0) RETURNING id INTO v_shift;
+    INSERT INTO payment (sale_id, client_uuid, method, amount, staff_id, shift_id)
+    VALUES (v_sale, gen_random_uuid(), 'cash', 500, '11111111-1111-1111-1111-111111111111', v_shift);
+    SELECT cash_taken, orders INTO v_cash, v_orders FROM v_shift_reconciliation WHERE shift_id = v_shift;
+    RAISE NOTICE '%  cash on a voided sale is not counted in the shift (cash % orders %)',
+      CASE WHEN v_cash = 0 AND v_orders = 0 THEN 'PASS' ELSE 'FAIL' END, v_cash, v_orders;
+  END;
   BEGIN
     PERFORM sp_void_sale(v_sale,'11111111-1111-1111-1111-111111111111','again');
     RAISE NOTICE 'FAIL  the same sale was voided twice';
