@@ -53,7 +53,7 @@ FROM product p
 LEFT JOIN (
   SELECT product_id,
          SUM(qty_delta)                                        AS on_hand,
-         SUM(qty_delta) FILTER (WHERE qty_delta > 0)            AS received,
+         SUM(qty_delta) FILTER (WHERE qty_delta > 0 AND reason <> 'sale_void') AS received,
          MIN(occurred_at) FILTER (WHERE qty_delta > 0)          AS first_stocked
   FROM stock_movement GROUP BY product_id
 ) m ON m.product_id = p.id
@@ -175,19 +175,20 @@ SELECT sh.id AS shift_id, sh.staff_id, st.name AS staff_name,
        sh.counted_cash,
        sh.counted_cash - (sh.opening_float + COALESCE(c.cash_in,0)) AS variance,
        COALESCE(t.non_cash, 0)                         AS mpesa_and_bank,
-       COALESCE(t.sales_total, 0)                      AS sales_total,
-       COALESCE(t.order_count, 0)                      AS orders,
+       COALESCE(so.sales_total, 0)                     AS sales_total,
+       COALESCE(so.order_count, 0)                     AS orders,
        sh.close_note
 FROM shift sh
 JOIN staff st ON st.id = sh.staff_id
-LEFT JOIN (SELECT shift_id, SUM(amount) AS cash_in FROM payment
-           WHERE method='cash' GROUP BY shift_id) c ON c.shift_id = sh.id
-LEFT JOIN (SELECT p.shift_id,
-                  SUM(p.amount) FILTER (WHERE p.method <> 'cash') AS non_cash,
-                  SUM(v.total)  AS sales_total,
-                  COUNT(DISTINCT v.sale_id) AS order_count
-           FROM payment p JOIN v_sale_totals v ON v.sale_id = p.sale_id
-           GROUP BY p.shift_id) t ON t.shift_id = sh.id;
+LEFT JOIN (SELECT p.shift_id, SUM(p.amount) AS cash_in
+           FROM payment p JOIN sale sl ON sl.id = p.sale_id AND sl.status = 'complete'
+           WHERE p.method='cash' GROUP BY p.shift_id) c ON c.shift_id = sh.id
+LEFT JOIN (SELECT p.shift_id, SUM(p.amount) AS non_cash
+           FROM payment p JOIN sale sl ON sl.id = p.sale_id AND sl.status = 'complete'
+           WHERE p.method <> 'cash' GROUP BY p.shift_id) t ON t.shift_id = sh.id
+LEFT JOIN (SELECT shift_id, SUM(total) AS sales_total, COUNT(*) AS order_count
+           FROM v_sale_totals WHERE status = 'complete' AND shift_id IS NOT NULL
+           GROUP BY shift_id) so ON so.shift_id = sh.id;
 
 -- Shrinkage: stock that left without being sold.  With an attendant on the
 -- floor this is the second number worth watching.
@@ -300,7 +301,7 @@ BEGIN
   IF COALESCE(btrim(p_reason),'') = '' THEN
     RAISE EXCEPTION 'A void needs a reason' USING ERRCODE = '23514';
   END IF;
-  IF (SELECT status FROM sale WHERE id = p_sale) IS DISTINCT FROM 'complete' THEN
+  IF (SELECT status FROM sale WHERE id = p_sale FOR UPDATE) IS DISTINCT FROM 'complete' THEN
     RAISE EXCEPTION 'That sale is not open to voiding' USING ERRCODE = 'P0001';
   END IF;
 
