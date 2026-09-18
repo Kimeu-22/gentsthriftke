@@ -429,7 +429,12 @@
     }
 
     async function toggleProductActive(productId, nextActive) {
-      try { await sync.setProductActive(productId, nextActive); toast(nextActive ? 'Product reactivated.' : 'Product deactivated.'); renderManageProducts(); }
+      try {
+        await sync.setProductActive(productId, nextActive);
+        products = await sync.refreshCatalogue();
+        toast(nextActive ? 'Product reactivated.' : 'Product deactivated.');
+        renderStock();
+      }
       catch (error) { toast(error.message); }
     }
 
