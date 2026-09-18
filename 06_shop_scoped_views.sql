@@ -60,7 +60,7 @@ SELECT v.*,
        END                                                         AS days_of_cover,
        ROUND(100.0 * v.total_sold / NULLIF(v.total_received,0), 1) AS sell_through_pct
 FROM v_stock_on_hand v
-WHERE v.first_stocked IS NOT NULL;
+WHERE v.first_stocked IS NOT NULL AND v.active;
 
 CREATE OR REPLACE VIEW v_catalogue_public AS
 SELECT product_id, name, category, sell_price, on_hand, stock_status
