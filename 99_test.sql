@@ -100,9 +100,10 @@ EXCEPTION WHEN OTHERS THEN
 END $$;
 
 DO $$
-DECLARE v_sale uuid; v_before int; v_after int; v_sales numeric;
+DECLARE v_sale uuid; v_before int; v_after int; v_sales numeric; v_coll_before numeric; v_coll numeric;
 BEGIN
   SELECT id INTO v_sale FROM sale WHERE customer_name='JK';
+  SELECT cash_collected INTO v_coll_before FROM v_month_pnl WHERE period='2026-08-01';
   v_before := fn_on_hand('a0000009-0000-4000-8000-000000000009');
   PERFORM sp_void_sale(v_sale,'11111111-1111-1111-1111-111111111111','customer returned it');
   v_after := fn_on_hand('a0000009-0000-4000-8000-000000000009');
@@ -111,6 +112,9 @@ BEGIN
   SELECT sales INTO v_sales FROM v_month_pnl WHERE period='2026-08-01';
   RAISE NOTICE '%  the voided sale leaves the month total (now %)',
     CASE WHEN v_sales = 17800 THEN 'PASS' ELSE 'FAIL' END, v_sales;
+  SELECT cash_collected INTO v_coll FROM v_month_pnl WHERE period='2026-08-01';
+  RAISE NOTICE '%  the voided sale''s payment leaves cash collected (% to %)',
+    CASE WHEN v_coll = v_coll_before - 2000 THEN 'PASS' ELSE 'FAIL' END, v_coll_before, v_coll;
   BEGIN
     PERFORM sp_void_sale(v_sale,'11111111-1111-1111-1111-111111111111','again');
     RAISE NOTICE 'FAIL  the same sale was voided twice';
