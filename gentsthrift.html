@@ -299,7 +299,8 @@
       const cartItems = [...cart.values()];
       const total = cartItems.reduce((sum, line) => sum + line.qty * Number(line.sell_price), 0);
       if (amountReceivedTotal !== total) { amountReceived = total; amountReceivedTotal = total; }
-      const balance = Math.max(0, total - Number(amountReceived));
+      const receivedNum = Number(amountReceived);
+      const balance = Math.max(0, total - (Number.isFinite(receivedNum) ? receivedNum : 0));
       $('#view').innerHTML = `
         <div class="layout">
           <section class="card">
@@ -318,7 +319,7 @@
                 <div class="qty"><button data-minus="${line.product_id}">−</button><b>${line.qty}</b><button data-plus="${line.product_id}">+</button></div>
                 <b>${money(line.qty * line.sell_price)}</b></div>`).join('') || '<div class="empty">Tap an item to add it.</div>'}</div>
             <div class="total"><span>Total</span><span>${money(total)}</span></div>
-            <label>Amount received (KES)<input id="amount-received" type="number" min="0" step="0.01" value="${amountReceived}"></label>
+            <label>Amount received (KES)<input id="amount-received" type="text" inputmode="decimal" value="${amountReceived}"></label>
             ${balance > 0 ? `<div class="muted">Balance owed: ${money(balance)}</div>` : ''}
             <label>Customer ${balance > 0 ? '(required for a sale on credit)' : '(optional)'}<input id="customer" placeholder="Name" value="${escapeHtml(customerName)}"></label>
             <label>Payment<select id="method"><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="bank">Bank</option></select></label>
