@@ -480,23 +480,23 @@
         const netSavings = Number(latest.net_after_bills || 0);
         $('#view').innerHTML = `<section class="card"><div class="eyebrow">Owner only</div><h2>Money</h2><div class="metric-grid">
           <div class="metric">Latest sales<b>${money(latest.sales)}</b></div><div class="metric">Collected<b>${money(latest.cash_collected)}</b></div><div class="metric">Gross profit<b>${money(latest.gross_profit)}</b></div><div class="metric">Unpaid bills<b>${money(latest.bills_unpaid)}</b></div><div class="metric">Total owed<b>${money(totalOwed)}</b></div><div class="metric">Net savings<b>${money(netSavings)}</b></div></div>
-          <h3>Debtors</h3>${dashboard.debtors?.length ? `<div class="table-wrap"><table><tr><th>Customer</th><th>Total</th><th>Paid</th><th>Balance</th><th></th></tr>${dashboard.debtors.map(row => `<tr><td>${escapeHtml(row.customer_name || 'Walk-in')}</td><td>${money(row.total)}</td><td>${money(row.paid)}</td><td>${money(row.balance)}</td><td><div class="row"><select><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="bank">Bank</option></select><button class="btn ghost" data-pay="${row.sale_id}" data-balance="${row.balance}">Record payment</button></div></td></tr>`).join('')}</table></div>` : '<div class="empty">No outstanding debts.</div>'}
+          <h3>Debtors</h3>${dashboard.debtors?.length ? `<div class="table-wrap"><table><tr><th>Customer</th><th>Total</th><th>Paid</th><th>Balance</th><th></th></tr>${dashboard.debtors.map(row => `<tr><td>${escapeHtml(row.customer_name || 'Walk-in')}</td><td>${money(row.total)}</td><td>${money(row.paid)}</td><td>${money(row.balance)}</td><td><div class="row"><span class="muted">Owes ${money(row.balance)}</span><select><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="bank">Bank</option></select><input type="text" inputmode="decimal" placeholder="Amount (KES)"><button class="btn ghost" data-pay="${row.sale_id}" data-balance="${row.balance}">Record payment</button></div></td></tr>`).join('')}</table></div>` : '<div class="empty">No outstanding debts.</div>'}
           <h3 class="section-gap">Bills</h3>${dashboard.unpaid_bills?.length ? `<div class="table-wrap"><table><tr><th>Bill</th><th>Amount</th><th>Due date</th><th></th></tr>${dashboard.unpaid_bills.map(row => `<tr><td>${escapeHtml(row.name)}</td><td>${money(row.amount)}</td><td>${escapeHtml(row.due_date)}</td><td><button class="btn ghost" data-bill="${row.id}">Mark paid</button></td></tr>`).join('')}</table></div>` : '<div class="empty">No unpaid bills.</div>'}</section>
         <section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Add a bill</h2><div class="row">
           <input id="new-bill-name" placeholder="Bill name (e.g. Rent)">
           <input id="new-bill-amount" type="text" inputmode="decimal" placeholder="Amount (KES)">
           <input id="new-bill-due" type="date">
           <button id="add-bill" class="btn">Add bill</button></div></section>`;
-        $('#view').querySelectorAll('[data-pay]').forEach(button => button.onclick = () =>
-          recordDebtPayment(button.dataset.pay, button.parentElement.querySelector('select').value, Number(button.dataset.balance)));
+        $('#view').querySelectorAll('[data-pay]').forEach(button => button.onclick = () => {
+          const row = button.parentElement;
+          recordDebtPayment(button.dataset.pay, row.querySelector('select').value, row.querySelector('input').value, Number(button.dataset.balance));
+        });
         $('#view').querySelectorAll('[data-bill]').forEach(button => button.onclick = () => payBill(button.dataset.bill));
         $('#add-bill').onclick = addBill;
       } catch (error) { $('#view').innerHTML = `<section class="card"><div class="error">${escapeHtml(error.message)}</div></section>`; }
     }
 
-    async function recordDebtPayment(saleId, method, balance) {
-      const amount = await askForAmount('Payment amount (KES) for this debt.');
-      if (amount === null) return;
+    async function recordDebtPayment(saleId, method, amount, balance) {
       const numAmount = Number(amount);
       if (!Number.isFinite(numAmount) || numAmount <= 0) return toast('Enter a valid amount.');
       if (numAmount > balance) return toast('That is more than the remaining balance.');
