@@ -633,7 +633,7 @@
      * body that shrinks to nothing and expands again. Each tile remembers open/closed on this
      * phone only (localStorage is optional, so failures are ignored). The body stays in the page
      * when folded (so forms still work from code) but is inert: not tabbable, not read out. */
-    const FOLD_DEFAULT_OPEN = { 'stock-ledger': true, debtors: true };   // everything else starts folded
+    const FOLD_DEFAULT_OPEN = {};   // every tile starts folded; list an id here (id: true) to start one open
     let foldState = (() => { try { return JSON.parse(localStorage.getItem('gt-folds') || '{}') || {}; } catch (error) { return {}; } })();
     const foldOpen = (id) => (id in foldState ? !!foldState[id] : !!FOLD_DEFAULT_OPEN[id]);
     const FOLD_CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
