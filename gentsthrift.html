@@ -344,6 +344,10 @@
     .total { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s3); margin: var(--s4) 0 var(--s2); padding-top: var(--s4); border-top: 2px solid var(--ink); }
     .total .t-k { font-family: var(--font-display); font-size: 19px; font-weight: 600; }
     .total .t-v { font-size: 25px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+    .linkbtn { border: 0; background: transparent; padding: 4px 0; color: var(--green-ink); font-weight: 700; font-size: 13.5px; text-decoration: underline; text-underline-offset: 3px; text-align: left; }
+    .field > span .linkbtn { float: right; font-size: 12.5px; }
+    .disc-note { display: flex; justify-content: space-between; gap: var(--s3); padding: var(--s3); margin: var(--s3) 0; border-radius: var(--r-sm); background: var(--mint); color: var(--green-ink); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .disc-tag { color: var(--brass); font-weight: 700; }
     .balance-note { display: flex; justify-content: space-between; gap: var(--s3); padding: var(--s3); margin-top: var(--s3); border-radius: var(--r-sm); background: var(--warn-bg); color: var(--warn); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
     .basket .field + .field { margin-top: var(--s3); }
     .basket .btn.full { margin-top: var(--s4); min-height: 52px; font-size: 15.5px; }
@@ -718,6 +722,11 @@
     let customerName = '';
     let amountReceived = 0;
     let amountReceivedTotal = null;  // total amountReceived was last synced against
+    let discountOpen = false;        // the discount boxes are shown
+    let discountAmt = '';            // KES knocked off the whole sale (text, as typed)
+    let discountReason = '';
+    const round2 = (n) => Math.round(n * 100) / 100;
+    function resetDiscount() { discountOpen = false; discountAmt = ''; discountReason = ''; }
     let basketOpen = false;
     let noticeTimer;
 
@@ -1046,9 +1055,12 @@
       const cartItems = [...cart.values()];
       const total = cartItems.reduce((sum, line) => sum + line.qty * Number(line.sell_price), 0);
       const count = cartItems.reduce((sum, line) => sum + line.qty, 0);
-      if (amountReceivedTotal !== total) { amountReceived = total; amountReceivedTotal = total; }
+      // a discount is money the customer is not charged: it comes off what is to be paid, so it never shows up as a debt
+      const discountNum = discountOpen ? Math.min(total, Math.max(0, Number(discountAmt) || 0)) : 0;
+      const net = round2(total - discountNum);
+      if (amountReceivedTotal !== net) { amountReceived = net; amountReceivedTotal = net; }
       const receivedNum = Number(amountReceived);
-      const balance = Math.max(0, total - (Number.isFinite(receivedNum) ? receivedNum : 0));
+      const balance = Math.max(0, net - (Number.isFinite(receivedNum) ? receivedNum : 0));
       const list = visibleProducts();
       $('#view').innerHTML = `
         <div class="layout">
@@ -1083,21 +1095,30 @@
                   <div class="line-total">${money(line.qty * line.sell_price)}</div>
                 </div>`).join('') || '<div class="empty">Tap an item to add it.</div>'}</div>
               <div class="total"><span class="t-k">Total</span><span class="t-v">${money(total)}</span></div>
+              ${discountOpen ? `
+                <label class="field"><span>Discount (KES) <button type="button" id="remove-discount" class="linkbtn">Remove</button></span><input id="discount-amount" type="text" inputmode="decimal" placeholder="0" value="${escapeHtml(discountAmt)}"></label>
+                <label class="field"><span>Reason <span class="hint">required</span></span><input id="discount-reason" placeholder="e.g. Regular customer" maxlength="120" value="${escapeHtml(discountReason)}"></label>
+                ${discountNum > 0 ? `<div class="disc-note"><span>To pay after the discount</span><span>${money(net)}</span></div>` : ''}`
+              : (cartItems.length ? '<button type="button" id="add-discount" class="linkbtn">Add a discount</button>' : '')}
               <label class="field"><span>Amount received (KES)</span><input id="amount-received" type="text" inputmode="decimal" value="${amountReceived}"></label>
               ${balance > 0 ? `<div class="balance-note"><span>Balance owed</span><span>${money(balance)}</span></div>` : ''}
               <label class="field"><span>Customer ${balance > 0 ? '<span class="hint">required on credit</span>' : '<span class="hint">optional</span>'}</span><input id="customer" placeholder="Name" value="${escapeHtml(customerName)}"></label>
               <label class="field"><span>Payment</span><select id="method"><option value="cash">Cash</option><option value="mpesa">M-Pesa</option><option value="bank">Bank</option></select></label>
-              <button id="complete-sale" class="btn full" ${cartItems.length ? '' : 'disabled'}>Complete sale · ${money(total)}</button>
+              <button id="complete-sale" class="btn full" ${cartItems.length ? '' : 'disabled'}>Complete sale · ${money(net)}</button>
             </div>
           </aside>
         </div>
         ${count ? `<div class="basket-bar">
-          <div><div class="bb-k">${count} item${count === 1 ? '' : 's'}</div><div class="bb-v">${money(total)}</div></div>
+          <div><div class="bb-k">${count} item${count === 1 ? '' : 's'}</div><div class="bb-v">${money(net)}</div></div>
           <button id="open-basket" class="btn">Checkout</button>
         </div>` : ''}`;
       $('#search').oninput = event => { search = event.target.value; renderSellPreservingFocus(); };
       $('#amount-received').oninput = event => { amountReceived = event.target.value; renderSellPreservingFocus(); };
       $('#customer').oninput = event => { customerName = event.target.value; renderSellPreservingFocus(); };
+      const discountBox = $('#discount-amount'); if (discountBox) discountBox.oninput = event => { discountAmt = event.target.value; renderSellPreservingFocus(); };
+      const discountWhy = $('#discount-reason'); if (discountWhy) discountWhy.oninput = event => { discountReason = event.target.value; };
+      const addDiscount = $('#add-discount'); if (addDiscount) addDiscount.onclick = () => { discountOpen = true; renderSell(); const box = $('#discount-amount'); if (box) box.focus(); };
+      const removeDiscount = $('#remove-discount'); if (removeDiscount) removeDiscount.onclick = () => { resetDiscount(); renderSell(); };
       $('#view').querySelectorAll('[data-product]').forEach(button => button.onclick = () => addToCart(button.dataset.product));
       $('#view').querySelectorAll('[data-plus]').forEach(button => button.onclick = () => changeQty(button.dataset.plus, 1));
       $('#view').querySelectorAll('[data-minus]').forEach(button => button.onclick = () => changeQty(button.dataset.minus, -1));
@@ -1122,7 +1143,7 @@
       if (!line) return;
       const next = line.qty + delta;
       if (next <= 0) cart.delete(productId); else if (next <= Number(line.on_hand)) line.qty = next;
-      if (!cart.size) setBasketOpen(false);
+      if (!cart.size) { setBasketOpen(false); resetDiscount(); }
       renderSell();
     }
 
@@ -1132,10 +1153,16 @@
       const total = lines.reduce((sum, line) => sum + line.qty * Number(line.sell_price), 0);
       const method = $('#method').value;
       const received = Number($('#amount-received').value);
+      const discount = discountOpen ? round2(Number(discountAmt || 0)) : 0;
+      if (!Number.isFinite(discount) || discount < 0) return toast('Enter a valid discount.');
+      if (discount > total) return toast('The discount cannot be more than the total.');
+      const reason = discountReason.trim();
+      if (discount > 0 && !reason) return toast('Say why the discount was given.');
+      const net = round2(total - discount);
       if (!Number.isFinite(received) || received < 0) return toast('Enter a valid amount received.');
-      if (received > total) return toast('Amount received cannot exceed the total.');
+      if (received > net) return toast(discount > 0 ? 'Amount received cannot exceed the total after the discount.' : 'Amount received cannot exceed the total.');
       const name = customerName.trim() || null;
-      if (received < total && !name) return toast('Enter a customer name for a sale on credit.');
+      if (received < net && !name) return toast('Enter a customer name for a sale on credit.');
       const payments = received > 0 ? [{ client_uuid: makeUuid(), method, amount: received }] : [];
       const operation = {
         type: 'sale',
@@ -1144,6 +1171,7 @@
         customer_name: name,
         occurred_at: new Date().toISOString(),
       };
+      if (discount > 0) { operation.discount = discount; operation.discount_reason = reason; }
       await sync.queue(operation);
       products = products.map(product => {
         const sold = lines.find(line => line.product_id === product.product_id);
@@ -1151,6 +1179,7 @@
       });
       cart.clear();
       customerName = '';
+      resetDiscount();
       amountReceived = 0;
       amountReceivedTotal = null;
       setBasketOpen(false);
@@ -1399,6 +1428,7 @@
       return [
         `Day summary - ${dayLabel(s.date)}`,
         `Sales: ${s.sales.count} (KES ${plain(s.sales.total)})`,
+        ...(Number(s.sales.discounts) > 0 ? [`Discounts given: KES ${plain(s.sales.discounts)} (${s.sales.discount_count} ${Number(s.sales.discount_count) === 1 ? 'sale' : 'sales'})`] : []),
         `Money in: KES ${plain(all.total)}`,
         `Cash ${plain(all.cash)} | M-Pesa ${plain(all.mpesa)} | Bank ${plain(all.bank)}`,
         `New sales ${plain(s.money_in.new_sales.total)} | Debts collected ${plain(s.money_in.debts_collected.total)}`,
@@ -1484,7 +1514,7 @@
           : '<span>Not counted</span>');
       paint(`<div class="dayhead muted">${escapeHtml(dayLabel(s.date))} · Nairobi time</div>
         <div class="stat-grid">
-          <div class="stat is-key"><span class="k">Sales</span><span class="v">${escapeHtml(money(s.sales.total))}</span><span class="s">${escapeHtml(plural(s.sales.count, 'sale', 'sales'))}</span></div>
+          <div class="stat is-key"><span class="k">Sales</span><span class="v">${escapeHtml(money(s.sales.total))}</span><span class="s">${escapeHtml(plural(s.sales.count, 'sale', 'sales'))}${Number(s.sales.discounts) > 0 ? ` · ${escapeHtml(money(s.sales.discounts))} discounted` : ''}</span></div>
           <div class="stat is-pos"><span class="k">Money in</span><span class="v">${escapeHtml(money(mi.all.total))}</span><span class="s">Incl. debts collected</span></div>
           <div class="stat is-warn"><span class="k">Credit owed</span><span class="v">${escapeHtml(money(s.credit_owed.amount))}</span><span class="s">${escapeHtml(plural(s.credit_owed.count, 'sale', 'sales'))} unpaid</span></div>
           <div class="stat"><span class="k">Expected cash</span><span class="v">${escapeHtml(money(cash.expected))}</span><span class="s">Float + cash in − out</span></div>
@@ -1523,6 +1553,7 @@
               <div>
                 <div class="who">${escapeHtml(row.customer_name || 'Walk-in')}</div>
                 <div class="meta">${escapeHtml(dayTime(row.occurred_at))} · ${escapeHtml(row.staff_name)} · ${escapeHtml(row.items || '')}</div>
+                ${Number(row.discount) > 0 ? `<div class="meta disc-tag">Discount ${escapeHtml(money(row.discount))}${row.discount_reason ? ` · ${escapeHtml(row.discount_reason)}` : ''}</div>` : ''}
               </div>
               <div class="owes" style="color:var(--ink)">${escapeHtml(money(row.total))}</div>
             </div>
@@ -1980,7 +2011,7 @@
           ${stat('is-warn', 'Bills', escapeHtml(money(p.bills_accrued)), `<span class="chg">${p.bills_accrued_count} bill${p.bills_accrued_count === 1 ? '' : 's'} for this period</span>`)}
           ${stat(netCls, 'Net savings', escapeHtml(money(p.net_savings)), changeChip(c.net_savings, vs))}
         </div>
-        <p class="sub" style="margin:var(--s3) 0 0;color:var(--muted);font-size:12.5px">${r.sales.count} sale${r.sales.count === 1 ? '' : 's'} in this period. Net savings = gross profit minus this period’s bills.</p></section>
+        <p class="sub" style="margin:var(--s3) 0 0;color:var(--muted);font-size:12.5px">${r.sales.count} sale${r.sales.count === 1 ? '' : 's'} in this period.${Number(r.sales.discounts) > 0 ? ` Sales are after ${escapeHtml(money(r.sales.discounts))} of discounts (${r.sales.discount_count} sale${Number(r.sales.discount_count) === 1 ? '' : 's'}).` : ''} Net savings = gross profit minus this period’s bills.</p></section>
 
         ${chart ? `<section class="card"><h3>Sales each ${chart.noun}</h3>${chart.html}</section>` : ''}
 

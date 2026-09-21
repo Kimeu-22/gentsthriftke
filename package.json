@@ -13,6 +13,7 @@
     "db:test:logo": "psql \"$DATABASE_URL\" -f 99_test_logo.sql",
     "db:test:paywall": "psql \"$DATABASE_URL\" -f 99_test_paywall.sql",
     "db:test:operator": "psql \"$DATABASE_URL\" -f 99_test_operator.sql",
+    "db:test:discount": "psql \"$DATABASE_URL\" -f 99_test_discount.sql",
     "start": "node --env-file=.env server.js",
     "dev": "node --env-file=.env --watch server.js",
     "test:api": "pwsh ./test-api.ps1",

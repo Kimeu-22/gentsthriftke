@@ -387,10 +387,13 @@ app.post('/sync', { preHandler: [app.auth] }, async (req, reply) => {
           case 'sale': {
             const { rows } = await c.query(
               `SELECT sp_record_sale($1,$2,$3::jsonb,$4::jsonb,$5,$6,
-                                     COALESCE($7::timestamptz, now()),$8) AS id`,
+                                     COALESCE($7::timestamptz, now()),$8,$9::numeric,$10) AS id`,
               [op.client_uuid, req.staff.id, JSON.stringify(op.lines || []),
                JSON.stringify(op.payments || []), op.customer_name || null,
-               op.customer_phone || null, op.occurred_at || null, op.note || null]);
+               op.customer_phone || null, op.occurred_at || null, op.note || null,
+               // a queued sale from before discounts existed has no discount field: that means none
+               Number.isFinite(Number(op.discount)) ? Number(op.discount) : 0,
+               typeof op.discount_reason === 'string' ? op.discount_reason.slice(0, 200) : null]);
             return { sale_id: rows[0].id };
           }
           case 'payment': {           // clearing a debt later
@@ -572,11 +575,12 @@ app.get('/day/sales', { preHandler: [app.auth, app.ownerOnly] }, withErrors(asyn
   return await asStaff(req.staff, async c => {
     const { rows } = await c.query(
       `${DAY_WINDOW}
-       SELECT v.sale_id, v.occurred_at, v.status, v.customer_name, v.total, v.paid, st.name AS staff_name,
+       SELECT v.sale_id, v.occurred_at, v.status, v.customer_name, v.total, v.paid, v.discount, sa.discount_reason, st.name AS staff_name,
               COALESCE((SELECT SUM(p.amount) FROM payment p WHERE p.sale_id = v.sale_id AND p.method = 'cash'), 0) AS cash_paid,
               (SELECT string_agg(pr.name || ' x' || l.qty, ', ' ORDER BY pr.name)
                  FROM sale_line l JOIN product pr ON pr.id = l.product_id WHERE l.sale_id = v.sale_id) AS items
          FROM d, v_sale_totals v
+         JOIN sale sa ON sa.id = v.sale_id
          JOIN staff st ON st.id = v.staff_id
         WHERE v.occurred_at >= d.day::timestamp AT TIME ZONE d.tz
           AND v.occurred_at <  (d.day + 1)::timestamp AT TIME ZONE d.tz

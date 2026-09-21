@@ -679,6 +679,55 @@ $gone = Invoke-Api -Method GET -Uri "$Api/shop/logo" -Headers $ownerH
 if ($gone.StatusCode -eq 200 -and ($gone.Body | ConvertFrom-Json).has_logo -eq $false) { Write-Host 'PASS  the logo is gone'; $script:pass++ } else { Write-Host "FAIL  logo still there: $($gone.Body)"; $script:fail++ }
 
 Write-Host ''
+Write-Host '=== discounts on a sale ==='
+$dayBefore = (Invoke-Api -Method GET -Uri "$Api/day/summary" -Headers $ownerH).Body | ConvertFrom-Json
+$dd1 = [guid]::NewGuid().ToString()
+$discBody = @{ operations = @(@{ type = 'sale'; client_uuid = $dd1; lines = @(@{ product_id = $socks; qty = 2; unit_price = 100 });
+    payments = @(@{ client_uuid = [guid]::NewGuid().ToString(); method = 'cash'; amount = 170 }); discount = 30; discount_reason = 'Regular customer' }) } | ConvertTo-Json -Depth 20
+$discRes = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $discBody
+if ($discRes.StatusCode -eq 200 -and ($discRes.Body | ConvertFrom-Json).results[0].ok -eq $true) { Write-Host 'PASS  a sale with a KES 30 discount is accepted'; $script:pass++ } else { Write-Host "FAIL  discount sale: $($discRes.Body)"; $script:fail++ }
+$dayAfter = (Invoke-Api -Method GET -Uri "$Api/day/summary" -Headers $ownerH).Body | ConvertFrom-Json
+if ([double]$dayAfter.sales.total - [double]$dayBefore.sales.total -eq 170) { Write-Host 'PASS  the day''s sales went up by what the customer was charged (170)'; $script:pass++ } else { Write-Host "FAIL  sales delta: $($dayBefore.sales.total) -> $($dayAfter.sales.total)"; $script:fail++ }
+if ([double]$dayAfter.sales.discounts - [double]$dayBefore.sales.discounts -eq 30 -and [int]$dayAfter.sales.discount_count - [int]$dayBefore.sales.discount_count -eq 1) { Write-Host 'PASS  the day summary counts the discount'; $script:pass++ } else { Write-Host 'FAIL  discount not counted in the day summary'; $script:fail++ }
+if ([double]$dayAfter.credit_owed.amount -eq [double]$dayBefore.credit_owed.amount) { Write-Host 'PASS  the discount is not credit owed'; $script:pass++ } else { Write-Host "FAIL  credit owed changed: $($dayBefore.credit_owed.amount) -> $($dayAfter.credit_owed.amount)"; $script:fail++ }
+if ([double]$dayAfter.cash.cash_in - [double]$dayBefore.cash.cash_in -eq 170) { Write-Host 'PASS  cash in rose by the cash received only'; $script:pass++ } else { Write-Host 'FAIL  cash in wrong'; $script:fail++ }
+$dsales = ((Invoke-Api -Method GET -Uri "$Api/day/sales" -Headers $ownerH).Body | ConvertFrom-Json).rows | Where-Object { [double]$_.discount -eq 30 } | Select-Object -First 1
+if ($dsales -and $dsales.discount_reason -eq 'Regular customer' -and [double]$dsales.total -eq 170) { Write-Host 'PASS  the day''s sales list shows the discount, its reason and the charged total'; $script:pass++ } else { Write-Host 'FAIL  day sales row missing discount'; $script:fail++ }
+$replay = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $discBody
+$dayReplay = (Invoke-Api -Method GET -Uri "$Api/day/summary" -Headers $ownerH).Body | ConvertFrom-Json
+if ($replay.StatusCode -eq 200 -and [double]$dayReplay.sales.total -eq [double]$dayAfter.sales.total) { Write-Host 'PASS  replaying the queued sale does not count it twice'; $script:pass++ } else { Write-Host 'FAIL  replay double counted'; $script:fail++ }
+
+# a discount AND a real debt: 2 x 100 - 30 = 170, paid 100, KES 70 owed
+$dd2 = @{ operations = @(@{ type = 'sale'; client_uuid = [guid]::NewGuid().ToString(); customer_name = 'Discount Debtor'; lines = @(@{ product_id = $socks; qty = 2; unit_price = 100 });
+    payments = @(@{ client_uuid = [guid]::NewGuid().ToString(); method = 'cash'; amount = 100 }); discount = 30; discount_reason = 'Loyal' }) } | ConvertTo-Json -Depth 20
+$null = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $dd2
+$dayDebt = (Invoke-Api -Method GET -Uri "$Api/day/summary" -Headers $ownerH).Body | ConvertFrom-Json
+if ([double]$dayDebt.credit_owed.amount - [double]$dayAfter.credit_owed.amount -eq 70) { Write-Host 'PASS  only the real KES 70 is owed'; $script:pass++ } else { Write-Host "FAIL  debt delta: $($dayAfter.credit_owed.amount) -> $($dayDebt.credit_owed.amount)"; $script:fail++ }
+
+# an old phone: a queued sale from before discounts existed has no discount fields
+$dd3 = @{ operations = @(@{ type = 'sale'; client_uuid = [guid]::NewGuid().ToString(); lines = @(@{ product_id = $socks; qty = 1; unit_price = 100 }); payments = @(@{ client_uuid = [guid]::NewGuid().ToString(); method = 'cash'; amount = 100 }) }) } | ConvertTo-Json -Depth 20
+$old = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $dd3
+if ($old.StatusCode -eq 200 -and ($old.Body | ConvertFrom-Json).results[0].ok -eq $true) { Write-Host 'PASS  an old queued sale with no discount field still works'; $script:pass++ } else { Write-Host "FAIL  old-shape sale: $($old.Body)"; $script:fail++ }
+
+# a discount with no reason is kept and flagged, never lost
+$dd4 = @{ operations = @(@{ type = 'sale'; client_uuid = [guid]::NewGuid().ToString(); lines = @(@{ product_id = $socks; qty = 1; unit_price = 100 }); payments = @(@{ client_uuid = [guid]::NewGuid().ToString(); method = 'cash'; amount = 90 }); discount = 10 }) } | ConvertTo-Json -Depth 20
+$noWhy = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $dd4
+$flagged = ((Invoke-Api -Method GET -Uri "$Api/day/sales" -Headers $ownerH).Body | ConvertFrom-Json).rows | Where-Object { [double]$_.discount -eq 10 } | Select-Object -First 1
+if ($noWhy.StatusCode -eq 200 -and ($noWhy.Body | ConvertFrom-Json).results[0].ok -eq $true -and $flagged.discount_reason -eq 'No reason given') { Write-Host 'PASS  a reasonless discount is kept and flagged "No reason given"'; $script:pass++ } else { Write-Host "FAIL  reasonless discount: $($noWhy.Body)"; $script:fail++ }
+
+foreach ($bad in @(@{ label = 'more than the sale'; d = 500 }, @{ label = 'negative'; d = -5 })) {
+    $bb = @{ operations = @(@{ type = 'sale'; client_uuid = [guid]::NewGuid().ToString(); lines = @(@{ product_id = $socks; qty = 1; unit_price = 100 }); payments = @(); discount = $bad.d; discount_reason = 'x' }) } | ConvertTo-Json -Depth 20
+    $br = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $bb
+    if ($br.StatusCode -eq 200 -and ($br.Body | ConvertFrom-Json).results[0].ok -eq $false) { Write-Host "PASS  a discount that is $($bad.label) is refused with a reason"; $script:pass++ } else { Write-Host "FAIL  $($bad.label) discount not refused: $($br.Body)"; $script:fail++ }
+}
+$dayEnd = (Invoke-Api -Method GET -Uri "$Api/day/summary" -Headers $ownerH).Body | ConvertFrom-Json
+if ([double]$dayEnd.sales.discounts - [double]$dayBefore.sales.discounts -eq 70) { Write-Host 'PASS  refused sales left no discount behind (30 + 30 + 10 given in total)'; $script:pass++ } else { Write-Host "FAIL  discounts total: $($dayBefore.sales.discounts) -> $($dayEnd.sales.discounts)"; $script:fail++ }
+$rep = ((Invoke-Api -Method GET -Uri "$Api/reports?granularity=day" -Headers $ownerH).Body | ConvertFrom-Json)
+if ([double]$rep.sales.discounts -eq [double]$dayEnd.sales.discounts -and [double]$rep.sales.total -eq [double]$dayEnd.sales.total) { Write-Host 'PASS  the report and the day summary agree on sales and discounts'; $script:pass++ } else { Write-Host "FAIL  report vs day: $($rep.sales.total)/$($rep.sales.discounts) vs $($dayEnd.sales.total)/$($dayEnd.sales.discounts)"; $script:fail++ }
+$idRep = [double]$rep.debt.owed_start + [double]$rep.debt.new_credit - [double]$rep.debt.cleared - [double]$rep.debt.voided
+if ($idRep -eq [double]$rep.debt.owed_end) { Write-Host 'PASS  the report''s debt identity still holds with discounts'; $script:pass++ } else { Write-Host 'FAIL  debt identity broken'; $script:fail++ }
+
+Write-Host ''
 Write-Host '=== paid reports (KES 100 day pass for quarter / half-year / year) ==='
 $q0 = Invoke-Api -Method GET -Uri "$Api/reports?granularity=quarter&date=2026-08-15" -Headers $ownerH
 Add-Check -Label 'a quarter without a pass answers 200' -Expected 200 -Actual $q0.StatusCode
