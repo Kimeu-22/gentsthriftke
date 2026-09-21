@@ -663,8 +663,14 @@ Add-Check -Label 'a missing picture is refused' -Expected 400 -Actual (Invoke-Ap
 $hdr = [byte[]](0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 $big = [byte[]]::new(270000); [Array]::Copy($hdr, $big, 8)
 Add-Check -Label 'a 270 KB logo is refused (400)' -Expected 400 -Actual (Invoke-Api -Method PUT -Uri "$Api/shop/logo" -Headers $ownerH -Body (@{ content_type = 'image/png'; data_base64 = [Convert]::ToBase64String($big) } | ConvertTo-Json)).StatusCode
-$huge = [byte[]]::new(2000000); [Array]::Copy($hdr, $huge, 8)
-Add-Check -Label 'a 2 MB body is refused (413)' -Expected 413 -Actual (Invoke-Api -Method PUT -Uri "$Api/shop/logo" -Headers $ownerH -Body (@{ content_type = 'image/png'; data_base64 = [Convert]::ToBase64String($huge) } | ConvertTo-Json)).StatusCode
+# A body over this route's 400 KB limit (but under Fastify's 1 MiB default, so it is the route limit being
+# tested) is refused with 413 before any handler runs. Fastify answers and may close the connection while the
+# client is still sending; on Linux the client then reports a dropped connection (status 0) instead of the 413.
+# Either way the upload must be refused, and the check after this one proves the saved logo is untouched.
+$huge = [byte[]]::new(450000); [Array]::Copy($hdr, $huge, 8)
+$hugeRes = Invoke-Api -Method PUT -Uri "$Api/shop/logo" -Headers $ownerH -Body (@{ content_type = 'image/png'; data_base64 = [Convert]::ToBase64String($huge) } | ConvertTo-Json)
+if ($hugeRes.StatusCode -eq 413 -or $hugeRes.StatusCode -eq 0) { Write-Host "PASS  an oversized body is refused (HTTP $($hugeRes.StatusCode))"; $script:pass++ }
+else { Write-Host "FAIL  an oversized body was not refused (expected 413 or a closed connection, got $($hugeRes.StatusCode))"; $script:fail++ }
 $still = Invoke-Api -Method GET -Uri "$Api/shop/logo" -Headers $ownerH
 if ($still.StatusCode -eq 200 -and ($still.Body | ConvertFrom-Json).has_logo -eq $true) { Write-Host 'PASS  the refused uploads left the saved logo alone'; $script:pass++ } else { Write-Host "FAIL  logo changed by a refused upload: $($still.Body)"; $script:fail++ }
 Add-Check -Label 'owner removes the logo' -Expected 200 -Actual (Invoke-Api -Method DELETE -Uri "$Api/shop/logo" -Headers $ownerH).StatusCode
