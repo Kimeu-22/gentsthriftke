@@ -192,6 +192,9 @@ Add-Check -Label 'attendant is refused the dashboard' -Expected 403 -Actual $att
 $attShifts = Invoke-Api -Method GET -Uri "$Api/shifts" -Headers @{ Authorization = "Bearer $attToken" }
 Add-Check -Label 'attendant is refused the shift report' -Expected 403 -Actual $attShifts.StatusCode
 
+$attDay = Invoke-Api -Method GET -Uri "$Api/day/summary" -Headers @{ Authorization = "Bearer $attToken" }
+Add-Check -Label 'attendant is refused the day summary' -Expected 403 -Actual $attDay.StatusCode
+
 if ($null -ne $ownerToken) {
     $catalogueOwner = Invoke-Api -Method GET -Uri "$Api/catalogue" -Headers @{ Authorization = "Bearer $ownerToken" }
     if ($catalogueOwner.Body.Contains('avg_cost')) {
@@ -429,6 +432,34 @@ else {
     Write-Host "FAIL  variance not detected: $($ownerShifts.StatusCode)"
     $script:fail++
 }
+
+Write-Host ''
+Write-Host '=== the day summary ==='
+$ownerDay = Invoke-Api -Method GET -Uri "$Api/day/summary" -Headers @{ Authorization = "Bearer $ownerToken" }
+Add-Check -Label 'owner reads the day summary' -Expected 200 -Actual $ownerDay.StatusCode
+if ($ownerDay.StatusCode -eq 200) {
+    $day = $ownerDay.Body | ConvertFrom-Json
+    $tot  = [math]::Abs([double]$day.money_in.all.total - ([double]$day.money_in.new_sales.total + [double]$day.money_in.debts_collected.total)) -lt 0.005
+    $cashOk = [math]::Abs([double]$day.cash.expected - ([double]$day.cash.opening_float + [double]$day.money_in.all.cash)) -lt 0.005
+    if ($day.sales.count -ge 2 -and [double]$day.money_in.all.cash -ge 300) { Write-Host 'PASS  today shows the sales just recorded'; $script:pass++ }
+    else { Write-Host "FAIL  today's sales missing: $($ownerDay.Body)"; $script:fail++ }
+    if ($tot -and $cashOk) { Write-Host 'PASS  totals add up (money in, expected cash)'; $script:pass++ }
+    else { Write-Host "FAIL  day totals do not add up: $($ownerDay.Body)"; $script:fail++ }
+}
+$yday = Invoke-Api -Method GET -Uri "$Api/day/summary?date=2000-01-01" -Headers @{ Authorization = "Bearer $ownerToken" }
+Add-Check -Label 'an empty day is 200, not an error' -Expected 200 -Actual $yday.StatusCode
+if ($yday.StatusCode -eq 200) {
+    $e = $yday.Body | ConvertFrom-Json
+    if ($e.sales.count -eq 0 -and $e.items.top.Count -eq 0) { Write-Host 'PASS  empty day returns zeros and an empty list'; $script:pass++ }
+    else { Write-Host "FAIL  empty day not zero: $($yday.Body)"; $script:fail++ }
+}
+foreach ($bad in @('not-a-date', '2026-02-30', '2026-13-01', '')) {
+    $r = Invoke-Api -Method GET -Uri "$Api/day/summary?date=$bad" -Headers @{ Authorization = "Bearer $ownerToken" }
+    Add-Check -Label "garbage date '$bad' is refused" -Expected 400 -Actual $r.StatusCode
+}
+$noTok = Invoke-Api -Method GET -Uri "$Api/day/summary"
+Add-Check -Label 'day summary needs a token' -Expected 401 -Actual $noTok.StatusCode
+
 
 Write-Host ''
 Write-Host '==================================================='

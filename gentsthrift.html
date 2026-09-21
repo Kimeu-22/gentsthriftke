@@ -320,6 +320,21 @@
     .bill-row .due { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
     .bill-row .due.overdue { color: var(--neg); font-weight: 700; }
 
+    /* ---------- day summary (Money tab) ---------- */
+    a.btn { text-decoration: none; }
+    .daytoggle { display: inline-flex; gap: 4px; padding: 4px; background: var(--paper-2); border-radius: var(--r-pill); }
+    .daytoggle button { border: 0; background: transparent; color: var(--ink-soft); min-height: 38px; padding: 0 var(--s4); border-radius: var(--r-pill); font-weight: 700; font-size: 14px; }
+    .daytoggle button.active { background: var(--green); color: var(--on-accent); box-shadow: var(--shadow-sm); }
+    .dayhead { font-size: 13px; margin-bottom: var(--s3); }
+    .dline { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s3); padding: var(--s2) 0; border-bottom: 1px solid var(--line-soft); font-variant-numeric: tabular-nums; }
+    .dline:last-child { border-bottom: 0; }
+    .dline .l { color: var(--ink-soft); min-width: 0; overflow-wrap: anywhere; }
+    .dline b { font-weight: 750; white-space: nowrap; }
+    .dnote { color: var(--muted); font-size: 12.5px; margin: var(--s3) 0 0; }
+    .dnote.warn { color: var(--warn); font-weight: 650; }
+    .dactions { display: flex; margin-top: var(--s4); }
+    @media (max-width: 900px) { .daytoggle { width: 100%; } .daytoggle button { flex: 1; } .dactions .btn { width: 100%; } }
+
     /* ---------- notice + modal + skeleton ---------- */
     .notice { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 60; width: min(370px, calc(100% - 32px)); background: var(--notice-bg); color: var(--notice-fg); border-radius: var(--r-md); padding: var(--s3) var(--s4); box-shadow: var(--shadow-lg); font-size: 14px; font-weight: 600; animation: rise .22s ease; }
     @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
@@ -958,13 +973,14 @@
 
     async function renderMoney() {
       $('#view').innerHTML = skeleton();
+      const dayShell = sync.session?.staff?.role === 'owner' ? '<section class="card" id="day-card"></section>' : '';
       try {
         const dashboard = await sync.dashboard();
         const latest = dashboard.months?.[0] || {};
         const totalOwed = (dashboard.debtors || []).reduce((sum, row) => sum + Number(row.balance), 0);
         const netSavings = Number(latest.net_after_bills || 0);
         const today = new Date().toISOString().slice(0, 10);
-        $('#view').innerHTML = `<section class="card">
+        $('#view').innerHTML = `${dayShell}<section class="card">
           <div class="eyebrow">Owner only</div><h2>Money</h2>
           <div class="stat-grid cols-3">
             <div class="stat is-key"><span class="k">Latest sales</span><span class="v">${money(latest.sales)}</span></div>
@@ -1013,7 +1029,115 @@
         });
         $('#view').querySelectorAll('[data-bill]').forEach(button => button.onclick = () => payBill(button.dataset.bill));
         $('#add-bill').onclick = addBill;
-      } catch (error) { $('#view').innerHTML = `<section class="card"><div class="error">${escapeHtml(error.message)}</div></section>`; }
+        renderDayCard();
+      } catch (error) {
+        $('#view').innerHTML = `${dayShell}<section class="card"><div class="error">${escapeHtml(error.message)}</div></section>`;
+        renderDayCard();   // the card has its own loading/offline states, so it still explains itself when the dashboard cannot load
+      }
+    }
+
+    /* ---------- Day summary (owner only, top of the Money tab) ---------- */
+    let dayWhich = 'today';   // 'today' | 'yesterday'
+    let dayLoadId = 0;        // drops a slow reply for a day the owner already toggled away from
+
+    // Nairobi calendar day as YYYY-MM-DD (en-CA formats ISO-style). Nairobi has
+    // no DST, so a fixed 24h step is exact.
+    const nairobiDay = (offsetDays = 0) =>
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi' }).format(new Date(Date.now() + offsetDays * 86_400_000));
+    const plain = (value) => Number(value || 0).toLocaleString('en-KE', { maximumFractionDigits: 2 });
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const dayLabel = (ymd) => new Date(`${ymd}T00:00:00Z`)
+      .toLocaleDateString('en-KE', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+    // Money figures only: no customer names, no phone numbers, no product names.
+    function daySummaryText(s) {
+      const all = s.money_in.all;
+      return [
+        `Day summary - ${dayLabel(s.date)}`,
+        `Sales: ${s.sales.count} (KES ${plain(s.sales.total)})`,
+        `Money in: KES ${plain(all.total)}`,
+        `Cash ${plain(all.cash)} | M-Pesa ${plain(all.mpesa)} | Bank ${plain(all.bank)}`,
+        `New sales ${plain(s.money_in.new_sales.total)} | Debts collected ${plain(s.money_in.debts_collected.total)}`,
+        `Credit still owed: KES ${plain(s.credit_owed.amount)}`,
+        `Items sold: ${s.items.units}`,
+        `Voids: ${s.voids.count} (KES ${plain(s.voids.value)})`,
+        `Expected cash: KES ${plain(s.cash.expected)} (float ${plain(s.cash.opening_float)} + cash in ${plain(s.cash.cash_in)})`,
+      ].join('\n');
+    }
+
+    async function renderDayCard() {
+      const card = $('#day-card');
+      if (!card || sync.session?.staff?.role !== 'owner') return;   // attendants never request /day/summary
+      const loadId = ++dayLoadId;
+      const paint = (inner) => {
+        card.innerHTML = `<div class="card-head"><div class="grow"><div class="eyebrow">Owner only</div><h2>Day summary</h2></div>
+          <div class="daytoggle" role="group" aria-label="Which day">
+            ${[['today', 'Today'], ['yesterday', 'Yesterday']].map(([id, label]) =>
+              `<button type="button" data-day="${id}" class="${dayWhich === id ? 'active' : ''}" aria-pressed="${dayWhich === id}">${label}</button>`).join('')}
+          </div></div>${inner}`;
+        card.querySelectorAll('[data-day]').forEach(button => button.onclick = () => {
+          if (dayWhich === button.dataset.day) return;
+          dayWhich = button.dataset.day;
+          renderDayCard();
+        });
+      };
+      paint('<div class="skeleton"><i></i><i></i><i></i><i></i></div>');
+
+      let s;
+      let queued = 0;
+      try {
+        let date;   // today: leave it out and let the server pick Nairobi's today
+        if (dayWhich === 'yesterday') {
+          date = nairobiDay(-1);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("This phone could not work out yesterday's date.");
+        }
+        s = await sync.daySummary(date);
+        queued = await sync.queueCount();
+      } catch (error) {
+        if (loadId !== dayLoadId || error instanceof AuthExpiredError) return;
+        paint(`<div class="empty">${escapeHtml(error.message)}</div>`);   // offline gives a plain sentence
+        return;
+      }
+      if (loadId !== dayLoadId) return;
+
+      const mi = s.money_in;
+      const cash = s.cash;
+      const pending = queued
+        ? `<p class="dnote warn">${escapeHtml(plural(queued, 'change', 'changes'))} on this phone ${queued === 1 ? 'is' : 'are'} still waiting to sync, so these figures may be incomplete.</p>`
+        : '';
+      if (!s.sales.count && !mi.all.total && !s.voids.count) {
+        paint(`<div class="empty">No sales or payments recorded for ${escapeHtml(dayLabel(s.date))}.</div>${pending}`);
+        return;
+      }
+      const line = (label, value) => `<div class="dline"><span class="l">${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`;
+      const methodRow = (label, key) => `<tr><td><span class="nm">${label}</span></td>
+        <td class="t-num">${escapeHtml(plain(mi.new_sales[key]))}</td><td class="t-num">${escapeHtml(plain(mi.debts_collected[key]))}</td><td class="t-num">${escapeHtml(plain(mi.all[key]))}</td></tr>`;
+      const top = s.items.top || [];
+      paint(`<div class="dayhead muted">${escapeHtml(dayLabel(s.date))} · Nairobi time</div>
+        <div class="stat-grid">
+          <div class="stat is-key"><span class="k">Sales</span><span class="v">${escapeHtml(money(s.sales.total))}</span><span class="s">${escapeHtml(plural(s.sales.count, 'sale', 'sales'))}</span></div>
+          <div class="stat is-pos"><span class="k">Money in</span><span class="v">${escapeHtml(money(mi.all.total))}</span><span class="s">Incl. debts collected</span></div>
+          <div class="stat is-warn"><span class="k">Credit owed</span><span class="v">${escapeHtml(money(s.credit_owed.amount))}</span><span class="s">${escapeHtml(plural(s.credit_owed.count, 'sale', 'sales'))} unpaid</span></div>
+          <div class="stat"><span class="k">Expected cash</span><span class="v">${escapeHtml(money(cash.expected))}</span><span class="s">Float + cash in</span></div>
+        </div>
+
+        <h3 class="section-gap">Money in (KES)</h3>
+        <div class="table-wrap"><table><thead><tr><th></th><th class="t-num">New sales</th><th class="t-num">Debts</th><th class="t-num">Total</th></tr></thead><tbody>
+          ${methodRow('Cash', 'cash')}${methodRow('M-Pesa', 'mpesa')}${methodRow('Bank', 'bank')}
+          <tr class="is-total"><td>Total</td><td class="t-num">${escapeHtml(plain(mi.new_sales.total))}</td><td class="t-num">${escapeHtml(plain(mi.debts_collected.total))}</td><td class="t-num">${escapeHtml(plain(mi.all.total))}</td></tr>
+        </tbody></table></div>
+
+        <h3 class="section-gap">Items sold · ${escapeHtml(plural(s.items.units, 'piece', 'pieces'))}</h3>
+        ${top.length ? top.map(item => line(item.name, `${item.units}`)).join('') : '<div class="empty">No items sold.</div>'}
+
+        <h3 class="section-gap">Voids</h3>
+        ${line('Voided sales', String(s.voids.count))}${line('Value voided', money(s.voids.value))}
+
+        <h3 class="section-gap">Cash drawer</h3>
+        ${line('Opening float', money(cash.opening_float))}${line('Cash received', money(cash.cash_in))}${line('Expected cash', money(cash.expected))}
+        <p class="dnote">Expected cash = the shop's default float plus cash received on completed sales. No counted drawer or cash paid out is recorded yet.</p>
+        ${pending}
+        <div class="dactions"><a class="btn secondary" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text=${encodeURIComponent(daySummaryText(s))}">Share on WhatsApp</a></div>`);
     }
 
     async function recordDebtPayment(saleId, method, amount, balance) {
