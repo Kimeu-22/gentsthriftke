@@ -260,6 +260,43 @@
     .stat.is-key { background: var(--mint); border-color: transparent; border-left-color: var(--green); }
     .stat.is-key .k { color: var(--green-ink); opacity: .85; } .stat.is-key .v { color: var(--green-ink); }
 
+    /* ---------- reports (owner only) ---------- */
+    .rp-seg { display: flex; gap: 4px; padding: 4px; background: var(--paper-2); border-radius: var(--r-pill); }
+    .rp-seg button { flex: 1 1 0; min-width: 0; min-height: 42px; border: 0; background: transparent; color: var(--ink-soft); font-weight: 700; font-size: 14px; border-radius: var(--r-pill); transition: background-color .15s ease, color .15s ease; }
+    .rp-seg button[aria-pressed="true"] { background: var(--green); color: var(--on-accent); box-shadow: var(--shadow-sm); }
+    .rp-nav { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-top: var(--s3); }
+    .rp-nav .grow { flex: 1 1 auto; }
+    .rp-nav label { display: flex; align-items: center; gap: var(--s2); font-size: 13px; font-weight: 700; color: var(--muted); }
+    .rp-nav input[type="month"] { min-height: 38px; }
+    .rp-later { margin: var(--s3) 0 0; font-size: 12.5px; color: var(--muted); }
+    .rp-body { display: grid; gap: var(--s4); margin-top: var(--s4); }
+    .rp-body > .card { margin-top: 0; }
+    .rp-head { display: flex; align-items: center; gap: var(--s4); }
+    .rp-head .grow { min-width: 0; }
+    .rp-head h2 { margin: 0; overflow-wrap: anywhere; }
+    .rp-head .shopname { color: var(--muted); font-size: 13px; font-weight: 700; letter-spacing: .02em; }
+    .rp-head .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .rp-logo { width: 64px; height: 64px; flex: none; border-radius: 14px; object-fit: contain; }
+    .chg { display: block; margin-top: 5px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted); }
+    .chg.up { color: var(--pos); } .chg.down { color: var(--neg); }
+    .rp-body h3 { margin: 0 0 var(--s3); }
+    .rp-body h3 .aside { font-family: inherit; font-size: 12.5px; font-weight: 600; color: var(--muted); margin-left: var(--s2); }
+    .rp-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--s4); }
+    .rp-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s3); align-items: baseline; padding: var(--s2) 0; border-bottom: 1px solid var(--line-soft); font-size: 14px; }
+    .rp-line:last-child { border-bottom: 0; }
+    .rp-line .amt { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+    .rp-line .sub { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
+    .rp-line.total { border-top: 1px solid var(--line); border-bottom: 0; font-weight: 750; }
+    .rp-bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--paper-2); overflow: hidden; }
+    .rp-bar i { display: block; height: 100%; background: var(--green); border-radius: inherit; }
+    .rp-chart svg { display: block; width: 100%; height: auto; }
+    .rp-chart text { fill: var(--muted); font-size: 10px; font-family: inherit; }
+    .rp-chart .grid { stroke: var(--line-soft); stroke-width: 1; }
+    .rp-chart .bar { fill: var(--green); }
+    .rp-chart .bar.zero { fill: var(--line); }
+    .rp-note { margin: var(--s3) 0 0; padding: var(--s3); border-radius: var(--r-md); background: var(--surface2); border: 1px solid var(--line-soft); color: var(--ink-soft); font-size: 13px; }
+    .rp-note.warn { border-color: var(--warn); }
+
     /* ---------- products ---------- */
     .product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s3); }
     .product {
@@ -662,6 +699,7 @@
       stock: '<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5Z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/>',
       money: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 10v4M18 10v4"/>',
       dashboard: '<path d="M4 20V10M10 20V4M16 20v-6M22 20H2"/>',
+      reports: '<path d="M6 3h8.5L19 7.5V21H6Z"/><path d="M14 3v5h5M9.5 17v-3M12.5 17v-6M15.5 17v-4"/>',
       team: '<circle cx="9" cy="8" r="3.2"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5.2A3.2 3.2 0 0 1 16 11M18 20a6.4 6.4 0 0 0-2.2-4.8"/>',
     };
     const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -907,7 +945,7 @@
 
     function renderTabs(role) {
       const tabs = [['sell', 'Sell'], ['stock', 'Stock']];
-      if (role === 'owner') tabs.push(['money', 'Money'], ['dashboard', 'Dashboard'], ['team', 'Team']);
+      if (role === 'owner') tabs.push(['money', 'Money'], ['dashboard', 'Dashboard'], ['reports', 'Reports'], ['team', 'Team']);
       $('#tabs').innerHTML = tabs.map(([id, label]) =>
         `<button class="tab ${currentTab === id ? 'active' : ''}" data-tab="${id}" ${currentTab === id ? 'aria-current="page"' : ''}>${label}</button>`).join('');
       $('#bottomnav').innerHTML = tabs.map(([id, label]) =>
@@ -934,6 +972,7 @@
       if (currentTab === 'stock') renderStock();
       if (currentTab === 'money') renderMoney();
       if (currentTab === 'dashboard') renderDashboard();
+      if (currentTab === 'reports') renderReports();
       if (currentTab === 'team') renderTeam();
       if (currentTab === 'settings') renderSettings();
     }
@@ -1786,6 +1825,204 @@
           </tr></tbody></table></div>` : '<div class="empty">No monthly data yet.</div>'}
         </section>`;
       } catch (error) { $('#view').innerHTML = `<section class="card"><div class="error">${escapeHtml(error.message)}</div></section>`; }
+    }
+
+    /* ---------- Reports (owner only) ----------
+     * Today / this week / this month, or any earlier day, week or month (the arrows and the month picker).
+     * Everything comes from one call to sync.reports(); the phone only lays it out. Amounts are the
+     * server's own numbers, so the screen and a later PDF can never disagree. */
+    let reportPick = { kind: 'month', date: null };   // date null = the current period
+    let reportLast = null;                            // the report on screen; the arrows step from it
+    let reportSeq = 0;                                // drops answers to requests the owner has already moved on from
+    const REPORT_KINDS = [['day', 'Today'], ['week', 'This week'], ['month', 'This month']];
+    const REPORT_VS = { day: 'yesterday', week: 'last week', month: 'last month' };
+    const REASON_TEXT = { delivery: 'New stock delivered', sale: 'Sold', sale_void: 'Sale voided, back on shelf', return: 'Returned by customer', write_off: 'Written off', count_adjust: 'Stock count correction', opening_balance: 'Opening balance' };
+    const zoneToday = (tz) => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'Africa/Nairobi' }).format(new Date()); } catch (error) { return new Date().toISOString().slice(0, 10); } };
+    const utcDay = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+    const dayText = (iso, opts) => utcDay(iso).toLocaleDateString('en-GB', { timeZone: 'UTC', ...opts });
+    const addIsoDays = (iso, n) => { const d = utcDay(iso); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+    const axisLabel = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${+(n / 1000).toFixed(1)}k` : String(n);
+    const niceMax = (v) => {
+      if (!(v > 0)) return 1000;
+      const p = Math.pow(10, Math.floor(Math.log10(v))), f = v / p;
+      return ([1, 2, 3, 4, 5, 6, 8, 10].find(step => f <= step)) * p;
+    };
+
+    function reportTitle(r) {
+      const { from, to } = r.period;
+      if (r.granularity === 'day') return dayText(from, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      if (r.granularity === 'month') return dayText(from, { month: 'long', year: 'numeric' });
+      return from.slice(0, 7) === to.slice(0, 7)
+        ? `${dayText(from, { day: 'numeric' })} – ${dayText(to, { day: 'numeric', month: 'long', year: 'numeric' })}`
+        : `${dayText(from, { day: 'numeric', month: 'short' })} – ${dayText(to, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+    }
+
+    function changeChip(pct, vs) {
+      if (pct === null || pct === undefined) return `<span class="chg">No earlier figure to compare</span>`;
+      const n = Number(pct);
+      if (n === 0) return `<span class="chg">No change vs ${vs}</span>`;
+      return `<span class="chg ${n > 0 ? 'up' : 'down'}">${n > 0 ? '▲' : '▼'} ${Math.abs(n).toLocaleString('en-KE', { maximumFractionDigits: 1 })}% vs ${vs}</span>`;
+    }
+
+    function reportChart(r) {
+      const len = Math.round((utcDay(r.period.to) - utcDay(r.period.from)) / 86400000) + 1;
+      const shown = r.partial ? r.elapsed_days : len;
+      const byDate = new Map((r.daily || []).map(row => [row.date, Number(row.total)]));
+      const days = Array.from({ length: shown }, (_, i) => { const date = addIsoDays(r.period.from, i); return { date, total: byDate.get(date) || 0 }; });
+      const peak = Math.max(...days.map(day => day.total));
+      const top = niceMax(peak);
+      const W = 340, H = 176, L = 40, R = 6, T = 8, B = 24, pw = W - L - R, ph = H - T - B;
+      const step = pw / days.length, bw = Math.min(step * 0.7, 34);
+      const y = (v) => T + ph - (v / top) * ph;
+      const grid = [0, top / 2, top].map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 5}" y="${y(v) + 3.5}" text-anchor="end">${axisLabel(v)}</text>`).join('');
+      const bars = days.map((day, i) => {
+        const x = L + i * step + (step - bw) / 2, h = (day.total / top) * ph;
+        const label = r.granularity === 'week' ? dayText(day.date, { weekday: 'short' }) : String(Number(day.date.slice(8)));
+        const showLabel = r.granularity === 'week' || Number(day.date.slice(8)) === 1 || Number(day.date.slice(8)) % 5 === 0;
+        return `<rect class="bar ${day.total ? '' : 'zero'}" x="${x.toFixed(1)}" y="${(day.total ? y(day.total) : T + ph - 1.5).toFixed(1)}" width="${bw.toFixed(1)}" height="${(day.total ? h : 1.5).toFixed(1)}" rx="2"><title>${escapeHtml(dayText(day.date, { weekday: 'short', day: 'numeric', month: 'short' }))}: ${escapeHtml(money(day.total))}</title></rect>`
+          + (showLabel ? `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle">${label}</text>` : '');
+      }).join('');
+      const best = days.reduce((a, b) => (b.total > a.total ? b : a), days[0]);
+      const bestText = best.total > 0 ? `Best day: ${dayText(best.date, { weekday: 'long', day: 'numeric', month: 'long' })} with ${money(best.total)}.` : 'No sales in this period.';
+      return `<div class="rp-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sales for each day in KES. ${escapeHtml(bestText)}">${grid}${bars}</svg></div><p class="sub" style="margin:var(--s2) 0 0;color:var(--muted);font-size:13px">${escapeHtml(bestText)}</p>`;
+    }
+
+    function reportHtml(r, logoUri) {
+      const vs = (r.partial ? 'the same days ' : '') + REPORT_VS[r.granularity];
+      const len = Math.round((utcDay(r.period.to) - utcDay(r.period.from)) / 86400000) + 1;
+      const c = r.change || {};
+      const netCls = Number(r.profit.net_savings) < 0 ? 'is-neg' : 'is-pos';
+      const stat = (cls, k, v, foot) => `<div class="stat ${cls}"><span class="k">${k}</span><span class="v">${v}</span>${foot}</div>`;
+      const line = (label, amount, extra = '') => `<div class="rp-line"><span>${label}</span><span class="amt">${amount}</span>${extra}</div>`;
+      const mi = r.money_in, mTotal = Number(mi.total);
+      const method = (label, value) => line(label, escapeHtml(money(value)), `<span class="rp-bar" aria-hidden="true"><i style="width:${mTotal > 0 ? Math.min(100, Number(value) / mTotal * 100).toFixed(1) : 0}%"></i></span>`
+        + (mTotal > 0 ? `<span class="sub">${(Number(value) / mTotal * 100).toFixed(0)}% of money in</span>` : ''));
+      const d = r.debt, p = r.profit;
+      const top = (rows, key, name) => rows.length ? rows.map((row, i) => line(`${i + 1}. ${escapeHtml(row[name])}`, escapeHtml(money(row.revenue)), `<span class="sub">${row.units} sold</span>`)).join('') : '<div class="empty">Nothing sold in this period.</div>';
+      const quiet = (r.slow_stock || []).filter(row => row.never_sold || Number(row.days_quiet) >= 30);
+      const moves = (r.stock.movements || []);
+      const cashOuts = r.cash_outs || { count: 0, total: 0, by_reason: [] };
+      return `
+        <section class="card"><div class="rp-head">
+          ${logoUri ? `<img class="rp-logo" src="${logoUri}" alt="">` : ''}
+          <div class="grow"><div class="shopname">${escapeHtml(r.shop.name || '')}</div>
+            <h2>${escapeHtml(reportTitle(r))}</h2>
+            <div class="sub">${r.partial ? `So far: ${r.elapsed_days} of ${len} days` : (r.granularity === 'day' ? 'Full day' : `${len} days`)}${r.sales.count ? '' : ' · No sales recorded'}</div>
+          </div></div></section>
+
+        <section class="card"><div class="stat-grid">
+          ${stat('is-key', 'Sales', escapeHtml(money(r.sales.total)), changeChip(c.sales_total, vs))}
+          ${stat('', 'Items sold', String(r.sales.units), changeChip(c.units, vs))}
+          ${stat('', 'Money received', escapeHtml(money(mi.total)), changeChip(c.money_in, vs))}
+          ${stat('', 'Gross profit', escapeHtml(money(p.gross)), changeChip(c.gross_profit, vs))}
+          ${stat('is-warn', 'Bills', escapeHtml(money(p.bills_accrued)), `<span class="chg">${p.bills_accrued_count} bill${p.bills_accrued_count === 1 ? '' : 's'} for this period</span>`)}
+          ${stat(netCls, 'Net savings', escapeHtml(money(p.net_savings)), changeChip(c.net_savings, vs))}
+        </div>
+        <p class="sub" style="margin:var(--s3) 0 0;color:var(--muted);font-size:12.5px">${r.sales.count} sale${r.sales.count === 1 ? '' : 's'} in this period. Net savings = gross profit minus this period’s bills.</p></section>
+
+        ${r.granularity === 'day' ? '' : `<section class="card"><h3>Sales each day</h3>${reportChart(r)}</section>`}
+
+        <div class="rp-cols">
+          <section class="card"><h3>How customers paid</h3>
+            ${method('Cash', mi.cash)}${method('M-Pesa', mi.mpesa)}${method('Bank', mi.bank)}
+            ${line('<b>Total received</b>', `<b>${escapeHtml(money(mi.total))}</b>`)}
+            <p class="rp-note">Of this, ${escapeHtml(money(mi.new_sales))} is from new sales and ${escapeHtml(money(mi.debts_collected))} is from debts collected.</p>
+          </section>
+          <section class="card"><h3>Debt</h3>
+            ${line('Owed at the start', escapeHtml(money(d.owed_start)))}
+            ${line('New credit given', '+ ' + escapeHtml(money(d.new_credit)))}
+            ${line('Debt cleared by customers', '− ' + escapeHtml(money(d.cleared)))}
+            ${Number(d.voided) ? line('Cancelled by voided sales', '− ' + escapeHtml(money(d.voided))) : ''}
+            ${line('<b>Still owed at the end</b>', `<b>${escapeHtml(money(d.owed_end))}</b>`, `<span class="sub">${d.debtors_end} customer${d.debtors_end === 1 ? '' : 's'} owing</span>`)}
+          </section>
+        </div>
+
+        <section class="card"><h3>Profit and bills</h3>
+          ${line('Gross profit (sales minus what the items cost)', escapeHtml(money(p.gross)))}
+          ${line('Bills for this period', '− ' + escapeHtml(money(p.bills_accrued)), `<span class="sub">${p.bills_accrued_count} bill${p.bills_accrued_count === 1 ? '' : 's'}; ${escapeHtml(money(p.bills_unpaid_now))} still unpaid</span>`)}
+          ${line('<b>Net savings</b>', `<b class="${Number(p.net_savings) < 0 ? 't-neg' : 't-pos'}">${escapeHtml(money(p.net_savings))}</b>`)}
+          ${Number(p.bills_paid_in_period) ? `<p class="rp-note">Bills actually paid during these dates: ${escapeHtml(money(p.bills_paid_in_period))}.</p>` : ''}
+          ${Number(p.zero_cost_lines) ? `<p class="rp-note warn">${p.zero_cost_lines} sold item${p.zero_cost_lines === 1 ? ' has' : 's have'} no cost recorded (${escapeHtml(money(p.zero_cost_revenue))} of sales), so profit may be higher here than it really was.</p>` : ''}
+        </section>
+
+        <div class="rp-cols">
+          <section class="card"><h3>Top 5 categories</h3>${top(r.top_categories || [], 'category', 'category')}</section>
+          <section class="card"><h3>Top 5 items</h3>${top(r.top_items || [], 'name', 'name')}</section>
+        </div>
+
+        <section class="card"><h3>Sales by attendant</h3>
+          ${(r.attendants || []).length ? (r.attendants).map(a => line(escapeHtml(a.name) + (a.active ? '' : ' (deactivated)'), escapeHtml(money(a.total)), `<span class="sub">${a.sales} sale${a.sales === 1 ? '' : 's'}</span>`)).join('') : '<div class="empty">No sales in this period.</div>'}
+        </section>
+
+        <section class="card"><h3>Stock <span class="aside">items on the shelf</span></h3>
+          ${line('At the start', r.stock.opening + ' items')}
+          ${moves.map(m => line(escapeHtml(REASON_TEXT[m.reason] || m.reason), `${m.in ? '+' + m.in : ''}${m.in && m.out ? ' / ' : ''}${m.out ? '−' + m.out : ''}`)).join('')}
+          ${line('<b>At the end</b>', `<b>${r.stock.closing} items</b>`)}
+          ${Number(r.stock.sale_lines_without_movement) ? `<p class="rp-note">${r.stock.sale_lines_without_movement} sold line${r.stock.sale_lines_without_movement === 1 ? ' was' : 's were'} entered by hand, so stock movements here do not include ${r.stock.sale_lines_without_movement === 1 ? 'it' : 'them'}.</p>` : ''}
+        </section>
+
+        <section class="card"><h3>No recent sales <span class="aside">30 days or more</span></h3>
+          ${quiet.length ? quiet.map(q => line(escapeHtml(q.name), `${q.on_hand} in stock`, `<span class="sub">${q.never_sold ? `Never sold; in stock ${q.days_quiet} days` : `No sales for ${q.days_quiet} days`}</span>`)).join('') : '<div class="empty">Nothing has gone quiet for 30 days or more.</div>'}
+        </section>
+
+        ${Number(cashOuts.count) || Number(r.voids.count) ? `<section class="card"><h3>Cash taken out and voided sales</h3>
+          ${Number(cashOuts.count) ? line(`Cash taken out (${cashOuts.count})`, escapeHtml(money(cashOuts.total))) + (cashOuts.by_reason || []).map(b => line(`<span class="sub" style="margin-left:var(--s3)">${escapeHtml(b.reason)}</span>`, `<span class="sub">${escapeHtml(money(b.total))}</span>`)).join('') : ''}
+          ${Number(r.voids.count) ? line(`Voided sales (${r.voids.count})`, escapeHtml(money(r.voids.value)), '<span class="sub">For information; these are not counted in sales.</span>') : ''}
+        </section>` : ''}`;
+    }
+
+    async function renderReports() {
+      const kindBtn = ([kind, label]) => `<button type="button" data-rk="${kind}" aria-pressed="${reportPick.kind === kind}">${label}</button>`;
+      $('#view').innerHTML = `<section class="card"><div class="eyebrow">Owner only</div><h2>Reports</h2>
+        <div class="rp-seg stack-sm" role="group" aria-label="Report period">${REPORT_KINDS.map(kindBtn).join('')}</div>
+        <div class="rp-nav">
+          <button type="button" id="rp-earlier" class="btn ghost small" disabled>‹ Earlier</button>
+          <button type="button" id="rp-later" class="btn ghost small" disabled>Later ›</button>
+          <span class="grow"></span>
+          <label for="rp-month">Another month <input id="rp-month" type="month" min="2020-01" max="${escapeHtml(zoneToday().slice(0, 7))}"></label>
+        </div>
+        <p class="rp-later">Quarter, half-year and year reports are coming soon.</p>
+      </section><div id="report-body" class="rp-body">${skeleton()}</div>`;
+      document.querySelectorAll('[data-rk]').forEach(button => button.onclick = () => {
+        reportPick = { kind: button.dataset.rk, date: null };
+        renderReports();
+      });
+      $('#rp-earlier').onclick = () => { if (reportLast) { reportPick = { kind: reportPick.kind, date: reportLast.period.prev_from }; renderReports(); } };
+      $('#rp-later').onclick = () => {
+        if (!reportLast) return;
+        const next = addIsoDays(reportLast.period.to, 1);
+        const nextEnd = reportPick.kind === 'day' ? next : reportPick.kind === 'week' ? addIsoDays(next, 6)
+          : new Date(Date.UTC(Number(next.slice(0, 4)), Number(next.slice(5, 7)), 0)).toISOString().slice(0, 10);
+        reportPick = { kind: reportPick.kind, date: nextEnd >= zoneToday(reportLast.period.timezone) ? null : next };
+        renderReports();
+      };
+      $('#rp-month').onchange = (event) => {
+        const value = event.target.value;
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) return;
+        reportPick = { kind: 'month', date: value === zoneToday().slice(0, 7) ? null : `${value}-01` };
+        renderReports();
+      };
+      const mine = ++reportSeq;
+      try {
+        const report = await sync.reports(reportPick.kind, reportPick.date);
+        if (mine !== reportSeq || currentTab !== 'reports') return;
+        reportLast = report;
+        let logoUri = null;
+        if (report.shop?.has_logo) {
+          logoUri = cachedLogoUri();
+          if (!logoUri) { try { const logo = await sync.shopLogo(); logoUri = LOGO_URI_RE.test(logo.data_uri || '') ? logo.data_uri : null; } catch (error) {} }
+        }
+        if (mine !== reportSeq || currentTab !== 'reports') return;
+        $('#report-body').innerHTML = reportHtml(report, logoUri);
+        const atNow = report.period.to >= zoneToday(report.period.timezone);
+        $('#rp-earlier').disabled = false;
+        $('#rp-later').disabled = atNow;
+        $('#rp-month').value = report.granularity === 'month' ? report.period.from.slice(0, 7) : '';
+      } catch (error) {
+        if (mine !== reportSeq || currentTab !== 'reports') return;
+        $('#report-body').innerHTML = `<section class="card"><div class="error">${escapeHtml(error.message)}</div><button type="button" id="rp-retry" class="btn ghost small" style="margin-top:var(--s3)">Try again</button></section>`;
+        $('#rp-retry').onclick = renderReports;
+      }
     }
 
     async function renderTeam() {
