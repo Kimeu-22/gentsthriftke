@@ -414,6 +414,22 @@ export class SyncClient {
     return this.authRequest(`/day/cash-out${date ? `?date=${encodeURIComponent(date)}` : ''}`);
   }
 
+  // Logo: any signed-in role may read it (branding); only the owner may change it, online only.
+  // shopLogo() gives { has_logo, content_type, data_uri } ready to drop into an <img>.
+  async shopLogo() {
+    return this.authRequest('/shop/logo');
+  }
+
+  async saveShopLogo({ content_type, data_base64 }) {
+    this.requireOwnerOnline('Saving the logo needs a connection');
+    return this.authRequest('/shop/logo', { method: 'PUT', body: JSON.stringify({ content_type, data_base64 }) });
+  }
+
+  async removeShopLogo() {
+    this.requireOwnerOnline('Removing the logo needs a connection');
+    return this.authRequest('/shop/logo', { method: 'DELETE' });
+  }
+
   requireOwnerOnline(needs = 'Settings need a connection') {
     if (this.session?.staff?.role !== 'owner') throw new Error('Only the owner can do that');
     if (!navigator.onLine) {

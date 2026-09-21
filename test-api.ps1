@@ -86,7 +86,9 @@ function Invoke-Api {
     Ensure-HttpClient
     try {
         $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::new($Method), $Uri)
-        if ($null -ne $Body) {
+        # A [string] parameter defaults $null to '', so test for empty, not just $null: an empty JSON body
+        # on a DELETE makes Fastify answer 400 before the route runs.
+        if (-not [string]::IsNullOrEmpty($Body)) {
             $req.Content = New-Object System.Net.Http.StringContent($Body, [System.Text.Encoding]::UTF8, $ContentType)
         }
         foreach ($k in $Headers.Keys) { $req.Headers.TryAddWithoutValidation($k, $Headers[$k]) | Out-Null }
@@ -635,6 +637,40 @@ foreach ($bad in @('not-a-date','2026-02-30','2026-13-01','')) {
     Add-Check -Label "report garbage date '$bad' is refused" -Expected 400 -Actual (Invoke-Api -Method GET -Uri "$Api/reports?granularity=month&date=$bad" -Headers $ownerH).StatusCode
 }
 Add-Check -Label 'a future date is refused' -Expected 400 -Actual (Invoke-Api -Method GET -Uri "$Api/reports?granularity=day&date=2100-01-01" -Headers $ownerH).StatusCode
+
+Write-Host ''
+Write-Host '=== shop logo ==='
+$png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+$pngBody = (@{ content_type = 'image/png'; data_base64 = $png } | ConvertTo-Json)
+Add-Check -Label 'logo needs a token' -Expected 401 -Actual (Invoke-Api -Method GET -Uri "$Api/shop/logo").StatusCode
+$lg0 = Invoke-Api -Method GET -Uri "$Api/shop/logo" -Headers $attH
+Add-Check -Label 'attendant can read the logo (none yet)' -Expected 200 -Actual $lg0.StatusCode
+if ($lg0.StatusCode -eq 200 -and ($lg0.Body | ConvertFrom-Json).has_logo -eq $false) { Write-Host 'PASS  no logo yet reads as has_logo false'; $script:pass++ } else { Write-Host "FAIL  expected no logo: $($lg0.Body)"; $script:fail++ }
+Add-Check -Label 'attendant cannot set a logo' -Expected 403 -Actual (Invoke-Api -Method PUT -Uri "$Api/shop/logo" -Headers $attH -Body $pngBody).StatusCode
+Add-Check -Label 'attendant cannot remove a logo' -Expected 403 -Actual (Invoke-Api -Method DELETE -Uri "$Api/shop/logo" -Headers $attH).StatusCode
+Add-Check -Label 'owner saves a tiny PNG logo' -Expected 200 -Actual (Invoke-Api -Method PUT -Uri "$Api/shop/logo" -Headers $ownerH -Body $pngBody).StatusCode
+$lg = Invoke-Api -Method GET -Uri "$Api/shop/logo" -Headers $ownerH
+if ($lg.StatusCode -eq 200 -and ($lg.Body | ConvertFrom-Json).data_uri.StartsWith('data:image/png;base64,')) { Write-Host 'PASS  the logo reads back as a data URI'; $script:pass++ } else { Write-Host "FAIL  logo readback: $($lg.Body)"; $script:fail++ }
+$lgAtt = Invoke-Api -Method GET -Uri "$Api/shop/logo" -Headers $attH
+if ($lgAtt.StatusCode -eq 200 -and ($lgAtt.Body | ConvertFrom-Json).has_logo -eq $true) { Write-Host 'PASS  the attendant can read the logo (branding)'; $script:pass++ } else { Write-Host "FAIL  attendant logo readback: $($lgAtt.Body)"; $script:fail++ }
+$rp = Invoke-Api -Method GET -Uri "$Api/reports?granularity=day" -Headers $ownerH
+if ($rp.StatusCode -eq 200 -and ($rp.Body | ConvertFrom-Json).shop.has_logo -eq $true -and $rp.Body -notmatch 'data:image') { Write-Host 'PASS  the report says has_logo but carries no image'; $script:pass++ } else { Write-Host 'FAIL  report has_logo wrong'; $script:fail++ }
+$notPng = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('hello world, this is not a png at all'))
+Add-Check -Label 'a non-image file is refused' -Expected 400 -Actual (Invoke-Api -Method PUT -Uri "$Api/shop/logo" -Headers $ownerH -Body (@{ content_type = 'image/png'; data_base64 = $notPng } | ConvertTo-Json)).StatusCode
+Add-Check -Label 'SVG is refused' -Expected 400 -Actual (Invoke-Api -Method PUT -Uri "$Api/shop/logo" -Headers $ownerH -Body (@{ content_type = 'image/svg+xml'; data_base64 = $png } | ConvertTo-Json)).StatusCode
+Add-Check -Label 'garbage base64 is refused' -Expected 400 -Actual (Invoke-Api -Method PUT -Uri "$Api/shop/logo" -Headers $ownerH -Body (@{ content_type = 'image/png'; data_base64 = '!!! not base64 !!!' } | ConvertTo-Json)).StatusCode
+Add-Check -Label 'a missing picture is refused' -Expected 400 -Actual (Invoke-Api -Method PUT -Uri "$Api/shop/logo" -Headers $ownerH -Body '{"content_type":"image/png"}').StatusCode
+$hdr = [byte[]](0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+$big = [byte[]]::new(270000); [Array]::Copy($hdr, $big, 8)
+Add-Check -Label 'a 270 KB logo is refused (400)' -Expected 400 -Actual (Invoke-Api -Method PUT -Uri "$Api/shop/logo" -Headers $ownerH -Body (@{ content_type = 'image/png'; data_base64 = [Convert]::ToBase64String($big) } | ConvertTo-Json)).StatusCode
+$huge = [byte[]]::new(2000000); [Array]::Copy($hdr, $huge, 8)
+Add-Check -Label 'a 2 MB body is refused (413)' -Expected 413 -Actual (Invoke-Api -Method PUT -Uri "$Api/shop/logo" -Headers $ownerH -Body (@{ content_type = 'image/png'; data_base64 = [Convert]::ToBase64String($huge) } | ConvertTo-Json)).StatusCode
+$still = Invoke-Api -Method GET -Uri "$Api/shop/logo" -Headers $ownerH
+if ($still.StatusCode -eq 200 -and ($still.Body | ConvertFrom-Json).has_logo -eq $true) { Write-Host 'PASS  the refused uploads left the saved logo alone'; $script:pass++ } else { Write-Host "FAIL  logo changed by a refused upload: $($still.Body)"; $script:fail++ }
+Add-Check -Label 'owner removes the logo' -Expected 200 -Actual (Invoke-Api -Method DELETE -Uri "$Api/shop/logo" -Headers $ownerH).StatusCode
+Add-Check -Label 'removing again is harmless' -Expected 200 -Actual (Invoke-Api -Method DELETE -Uri "$Api/shop/logo" -Headers $ownerH).StatusCode
+$gone = Invoke-Api -Method GET -Uri "$Api/shop/logo" -Headers $ownerH
+if ($gone.StatusCode -eq 200 -and ($gone.Body | ConvertFrom-Json).has_logo -eq $false) { Write-Host 'PASS  the logo is gone'; $script:pass++ } else { Write-Host "FAIL  logo still there: $($gone.Body)"; $script:fail++ }
 
 Write-Host ''
 Write-Host '==================================================='

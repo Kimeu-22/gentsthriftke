@@ -355,6 +355,10 @@
     .daypick { display: flex; flex-wrap: wrap; width: 100%; }
     .daypick button { flex: 1 1 0; min-width: 0; padding: 0 var(--s1); font-size: 12.5px; }
     .hint { color: var(--muted); font-size: 12.5px; margin: var(--s2) 0 0; }
+    .logo-preview { display: grid; place-items: center; min-height: 104px; padding: var(--s3); margin-bottom: var(--s3); border: 1px dashed var(--line); border-radius: var(--r-md); text-align: center; }
+    .logo-preview img { display: block; max-width: 100%; max-height: 130px; border-radius: 14px; }
+    .logo-actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
+    #logo-file { padding: var(--s2); }
 
     /* ---------- notice + modal + skeleton ---------- */
     .notice { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 60; width: min(370px, calc(100% - 32px)); background: var(--notice-bg); color: var(--notice-fg); border-radius: var(--r-md); padding: var(--s3) var(--s4); box-shadow: var(--shadow-lg); font-size: 14px; font-weight: 600; animation: rise .22s ease; }
@@ -1383,6 +1387,37 @@
     /* ---------- Shop settings (owner only, opened from the account menu) ---------- */
     const DAY_NAMES = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [7, 'Sun']];
 
+    // Shrink a chosen picture on the phone before it is uploaded: at most 480px on the long
+    // edge, JPEG unless it has transparency (then PNG). A logo like the gold-on-black one is
+    // typically 30-80 KB after this. SVG and anything that is not a real picture is refused.
+    async function downscaleLogo(file, maxEdge = 480) {
+      if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('Choose a PNG, JPEG or WebP picture.');
+      let bitmap;
+      try { bitmap = await createImageBitmap(file); } catch (error) { throw new Error('That file could not be read as a picture.'); }
+      const k = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
+      const w = Math.max(1, Math.round(bitmap.width * k));
+      const h = Math.max(1, Math.round(bitmap.height * k));
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      const pixels = ctx.getImageData(0, 0, w, h).data;
+      let hasAlpha = false;
+      for (let i = 3; i < pixels.length; i += 4) { if (pixels[i] < 255) { hasAlpha = true; break; } }
+      const encode = (quality) => new Promise(resolve => canvas.toBlob(resolve, hasAlpha ? 'image/png' : 'image/jpeg', quality));
+      let out = await encode(0.9);
+      if (out && out.size > 200 * 1024 && !hasAlpha) out = await encode(0.75);
+      if (!out) throw new Error('That picture could not be prepared.');
+      if (out.size > 250 * 1024) throw new Error('That picture is still too big. Try a simpler one.');
+      return out;
+    }
+    const blobToBase64 = (blob) => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+
     // Back to the tab Shop settings was opened from (Sell if it was never opened from one).
     function leaveSettings() {
       currentTab = settingsReturnTab || 'sell';
@@ -1408,7 +1443,19 @@
         return;
       }
       const days = new Set((settings.trading_days || []).map(Number));
-      $('#view').innerHTML = `<section class="card">
+      $('#view').innerHTML = `<section class="card" id="logo-card">
+        <div class="eyebrow">Owner only</div><h2>Shop logo</h2>
+        <p class="muted">Shown at the top of your reports. Without one, your shop name is used.</p>
+        <div id="logo-preview" class="logo-preview"><span class="muted">Loading&hellip;</span></div>
+        <label class="field"><span>Choose a picture</span>
+          <input id="logo-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+        <div class="logo-actions">
+          <button id="logo-use" class="btn" type="button" disabled>Use this logo</button>
+          <button id="logo-remove" class="btn ghost" type="button" disabled>Remove logo</button>
+        </div>
+        <p class="hint">Uploading needs a connection. The picture is shrunk on this phone first.</p>
+      </section>
+      <section class="card">
         <div class="eyebrow">Owner only</div><h2>Shop settings</h2>
         <p class="muted">${escapeHtml(settings.name || '')} · ${escapeHtml(settings.timezone || '')}</p>
         <div class="form-grid">
@@ -1431,6 +1478,67 @@
         button.classList.toggle('active', on);
         button.setAttribute('aria-pressed', String(on));
       });
+      // ---- logo picker: independent of "Save settings"; uploads only when "Use this logo" is tapped
+      let pendingLogo = null;
+      const preview = $('#logo-preview');
+      const showNone = () => { preview.innerHTML = '<span class="muted">No logo yet. Your shop name is used on reports.</span>'; $('#logo-remove').disabled = true; };
+      const showImage = (src, alt) => { preview.innerHTML = ''; const img = document.createElement('img'); img.alt = alt; img.src = src; preview.appendChild(img); };
+      const loadLogo = async () => {
+        try {
+          const logo = await sync.shopLogo();
+          if (logo.has_logo) { showImage(logo.data_uri, 'Current shop logo'); $('#logo-remove').disabled = false; } else { showNone(); }
+        } catch (error) {
+          if (error instanceof AuthExpiredError) return;
+          preview.innerHTML = `<span class="muted">${escapeHtml(error.message)}</span>`;
+        }
+      };
+      loadLogo();
+      $('#logo-file').onchange = async (event) => {
+        const file = event.target.files && event.target.files[0];
+        pendingLogo = null;
+        $('#logo-use').disabled = true;
+        if (!file) return;
+        try {
+          pendingLogo = await downscaleLogo(file);
+          showImage(URL.createObjectURL(pendingLogo), 'Preview of the new logo');
+          $('#logo-use').disabled = false;
+          toast(`Ready: about ${Math.max(1, Math.round(pendingLogo.size / 1024))} KB. Tap "Use this logo" to save it.`);
+        } catch (error) {
+          event.target.value = '';
+          toast(error.message);
+          loadLogo();
+        }
+      };
+      $('#logo-use').onclick = async () => {
+        if (!pendingLogo) return;
+        const useButton = $('#logo-use');
+        useButton.disabled = true;
+        try {
+          await sync.saveShopLogo({ content_type: pendingLogo.type, data_base64: await blobToBase64(pendingLogo) });
+          toast('Logo saved.');
+          pendingLogo = null;
+          $('#logo-file').value = '';
+          loadLogo();
+        } catch (error) {
+          if (!(error instanceof AuthExpiredError)) toast(error.message);
+          useButton.disabled = false;
+        }
+      };
+      $('#logo-remove').onclick = async () => {
+        const removeButton = $('#logo-remove');
+        removeButton.disabled = true;
+        try {
+          await sync.removeShopLogo();
+          toast('Logo removed.');
+          pendingLogo = null;
+          $('#logo-file').value = '';
+          $('#logo-use').disabled = true;
+          showNone();
+        } catch (error) {
+          if (!(error instanceof AuthExpiredError)) toast(error.message);
+          removeButton.disabled = false;
+        }
+      };
       $('#save-settings').onclick = async () => {
         const button = $('#save-settings');
         const chosen = [...$('#view').querySelectorAll('[data-tday].active')].map(b => Number(b.dataset.tday));

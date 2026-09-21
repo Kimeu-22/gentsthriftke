@@ -10,6 +10,7 @@
     "db:test": "psql \"$DATABASE_URL\" -f 99_test.sql",
     "db:test:dayclose": "psql \"$DATABASE_URL\" -f 99_test_dayclose.sql",
     "db:test:reports": "psql \"$DATABASE_URL\" -f 99_test_reports.sql",
+    "db:test:logo": "psql \"$DATABASE_URL\" -f 99_test_logo.sql",
     "start": "node --env-file=.env server.js",
     "dev": "node --env-file=.env --watch server.js",
     "test:api": "pwsh ./test-api.ps1",

@@ -48,6 +48,11 @@ jobs:
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_reports.sql 2>&1 | tee reports.out
           if grep -q "FAIL" reports.out; then echo "reports tests failed"; exit 1; fi
 
+      - name: Logo SQL tests (rolled back, fails on any FAIL line)
+        run: |
+          psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_logo.sql 2>&1 | tee logo.out
+          if grep -q "FAIL" logo.out; then echo "logo tests failed"; exit 1; fi
+
       - name: Start server
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
