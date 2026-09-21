@@ -386,7 +386,7 @@ SELECT t('D voids count (by voided_at)', dsum('2026-03-10','voids,count'), 2);
 SELECT t('D voids value',        dsum('2026-03-10','voids,value'), 1500);
 SELECT t('D opening float',      dsum('2026-03-10','cash,opening_float'), 2000);
 SELECT t('D cash in',            dsum('2026-03-10','cash,cash_in'), 4000);
-SELECT t('D expected cash = 2000 + 4000', dsum('2026-03-10','cash,expected'), 6000);
+SELECT t('D expected cash = 2000 + 4000 + 1300 voided cash', dsum('2026-03-10','cash,expected'), 7300);
 
 -- Timezone boundary: Wed 11 Mar
 SELECT t('11 Mar sales count (00:30 and 00:00 Nairobi)', dsum('2026-03-11','sales,count'), 2);

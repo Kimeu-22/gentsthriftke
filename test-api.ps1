@@ -338,6 +338,7 @@ $mixResult = Invoke-Api -Method POST -Uri "$Api/sync" -Headers @{ Authorization 
 if ($mixResult.StatusCode -eq 200) {
     $mixJson = $mixResult.Body | ConvertFrom-Json
     $okCount = @($mixJson.results | Where-Object { $_.ok }).Count
+    $script:u4Sale = @($mixJson.results | Where-Object { $_.ok })[0].sale_id
     if ($okCount -eq 1) {
         Write-Host 'PASS  one row failed, the other still posted'
         $script:pass++
@@ -440,7 +441,7 @@ Add-Check -Label 'owner reads the day summary' -Expected 200 -Actual $ownerDay.S
 if ($ownerDay.StatusCode -eq 200) {
     $day = $ownerDay.Body | ConvertFrom-Json
     $tot  = [math]::Abs([double]$day.money_in.all.total - ([double]$day.money_in.new_sales.total + [double]$day.money_in.debts_collected.total)) -lt 0.005
-    $cashOk = [math]::Abs([double]$day.cash.expected - ([double]$day.cash.opening_float + [double]$day.money_in.all.cash)) -lt 0.005
+    $cashOk = [math]::Abs([double]$day.cash.expected - ([double]$day.cash.opening_float + [double]$day.cash.cash_in + [double]$day.cash.voided_cash_in - [double]$day.cash.cash_out)) -lt 0.005
     if ($day.sales.count -ge 2 -and [double]$day.money_in.all.cash -ge 300) { Write-Host 'PASS  today shows the sales just recorded'; $script:pass++ }
     else { Write-Host "FAIL  today's sales missing: $($ownerDay.Body)"; $script:fail++ }
     if ($tot -and $cashOk) { Write-Host 'PASS  totals add up (money in, expected cash)'; $script:pass++ }
@@ -502,6 +503,64 @@ if ($dayAfter.StatusCode -eq 200 -and [double](($dayAfter.Body | ConvertFrom-Jso
 else { Write-Host "FAIL  day summary float not 1500: $($dayAfter.Body)"; $script:fail++ }
 # put the shop back the way the rest of the run expects
 $null = Invoke-Api -Method PUT -Uri "$Api/shop/settings" -Headers $ownerH -Body '{"report_email":"","default_float":0,"open_time":"09:00","close_time":"22:00","trading_days":[1,2,3,4,5,6]}'
+
+
+Write-Host ''
+Write-Host '=== cash out, refunds and voids ==='
+function Get-Day { $r = Invoke-Api -Method GET -Uri "$Api/day/summary" -Headers $ownerH; if ($r.StatusCode -eq 200) { return ($r.Body | ConvertFrom-Json) } else { return $null } }
+$d0 = Get-Day
+$coId = [guid]::NewGuid().ToString()
+$coBody = @{ operations = @(@{ type = 'cash_out'; client_uuid = $coId; amount = 50; reason = 'supplier'; note = 'api test'; occurred_at = (Get-Date).ToUniversalTime().ToString('o') }) } | ConvertTo-Json -Depth 10
+$co1 = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $coBody
+if ($co1.StatusCode -eq 200 -and ($co1.Body | ConvertFrom-Json).results[0].ok -eq $true) { Write-Host 'PASS  attendant records a cash out'; $script:pass++ }
+else { Write-Host "FAIL  cash out rejected: $($co1.Body)"; $script:fail++ }
+1..3 | ForEach-Object { $null = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $coBody }
+$d1 = Get-Day
+if ($d1 -and $d0 -and ([int]$d1.cash.cash_out_count -eq [int]$d0.cash.cash_out_count + 1) -and ([double]$d1.cash.cash_out -eq [double]$d0.cash.cash_out + 50)) { Write-Host 'PASS  replaying the cash out three times counts it once'; $script:pass++ }
+else { Write-Host "FAIL  cash out replay counted wrongly: $($d1.cash | ConvertTo-Json -Compress)"; $script:fail++ }
+foreach ($bad in @(
+    @('refund reason from a client', @{ type = 'cash_out'; client_uuid = [guid]::NewGuid().ToString(); amount = 10; reason = 'refund' }),
+    @('other without a note',        @{ type = 'cash_out'; client_uuid = [guid]::NewGuid().ToString(); amount = 10; reason = 'other' }),
+    @('zero amount',                 @{ type = 'cash_out'; client_uuid = [guid]::NewGuid().ToString(); amount = 0; reason = 'bill' }),
+    @('a made-up reason',            @{ type = 'cash_out'; client_uuid = [guid]::NewGuid().ToString(); amount = 10; reason = 'gift' })
+)) {
+    $r = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body (@{ operations = @($bad[1]) } | ConvertTo-Json -Depth 10)
+    if ($r.StatusCode -eq 200 -and ($r.Body | ConvertFrom-Json).results[0].ok -eq $false) { Write-Host "PASS  cash out refused: $($bad[0])"; $script:pass++ }
+    else { Write-Host "FAIL  cash out accepted: $($bad[0]) $($r.Body)"; $script:fail++ }
+}
+Add-Check -Label 'attendant cannot read the cash-out list' -Expected 403 -Actual (Invoke-Api -Method GET -Uri "$Api/day/cash-out" -Headers $attH).StatusCode
+Add-Check -Label 'attendant cannot read the day sales list' -Expected 403 -Actual (Invoke-Api -Method GET -Uri "$Api/day/sales" -Headers $attH).StatusCode
+$u4Id = $script:u4Sale
+Add-Check -Label 'attendant cannot void a sale' -Expected 403 -Actual (Invoke-Api -Method POST -Uri "$Api/sales/$u4Id/void" -Headers $attH -Body '{"reason":"nope"}').StatusCode
+$ownOuts = Invoke-Api -Method GET -Uri "$Api/day/cash-out" -Headers $ownerH
+Add-Check -Label 'owner reads the cash-out list' -Expected 200 -Actual $ownOuts.StatusCode
+if ($ownOuts.StatusCode -eq 200 -and @(($ownOuts.Body | ConvertFrom-Json).rows | Where-Object { $_.note -eq 'api test' }).Count -eq 1) { Write-Host 'PASS  the list shows the cash out once, with the attendant''s name'; $script:pass++ }
+else { Write-Host "FAIL  cash-out list wrong: $($ownOuts.Body)"; $script:fail++ }
+$ownSales = Invoke-Api -Method GET -Uri "$Api/day/sales" -Headers $ownerH
+Add-Check -Label 'owner reads the day sales list' -Expected 200 -Actual $ownSales.StatusCode
+if ($ownSales.StatusCode -eq 200 -and @(($ownSales.Body | ConvertFrom-Json).rows | Where-Object { $_.sale_id -eq $u4Id -and $_.status -eq 'complete' -and [double]$_.cash_paid -eq 100 }).Count -eq 1) { Write-Host 'PASS  the sales list shows the sale with its cash paid'; $script:pass++ }
+else { Write-Host "FAIL  sales list wrong: $($ownSales.Body)"; $script:fail++ }
+Add-Check -Label 'garbage date refused on the sales list' -Expected 400 -Actual (Invoke-Api -Method GET -Uri "$Api/day/sales?date=2026-02-30" -Headers $ownerH).StatusCode
+Add-Check -Label 'a void needs a reason' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/sales/$u4Id/void" -Headers $ownerH -Body '{"reason":"  "}').StatusCode
+Add-Check -Label 'a refund larger than the cash paid is refused' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/sales/$u4Id/void" -Headers $ownerH -Body '{"reason":"test","refund_cash":999999}').StatusCode
+Add-Check -Label 'a negative refund is refused' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/sales/$u4Id/void" -Headers $ownerH -Body '{"reason":"test","refund_cash":-5}').StatusCode
+$dPre = Get-Day
+Add-Check -Label 'owner voids the sale with a 100 cash refund' -Expected 200 -Actual (Invoke-Api -Method POST -Uri "$Api/sales/$u4Id/void" -Headers $ownerH -Body '{"reason":"api test refund","refund_cash":100}').StatusCode
+$dPost = Get-Day
+if ($dPost -and $dPre -and ([double]$dPost.cash.refunds -eq [double]$dPre.cash.refunds + 100) -and ([double]$dPost.cash.cash_out -eq [double]$dPre.cash.cash_out + 100)) { Write-Host 'PASS  the refund is a cash out of exactly 100'; $script:pass++ }
+else { Write-Host "FAIL  refund not recorded: $($dPost.cash | ConvertTo-Json -Compress)"; $script:fail++ }
+if ($dPost -and ([double]$dPost.cash.voided_cash_in -ge 100)) { Write-Host 'PASS  the voided sale''s cash still counts as cash received'; $script:pass++ }
+else { Write-Host "FAIL  voided cash not counted: $($dPost.cash | ConvertTo-Json -Compress)"; $script:fail++ }
+$formula = [double]$dPost.cash.opening_float + [double]$dPost.cash.cash_in + [double]$dPost.cash.voided_cash_in - [double]$dPost.cash.cash_out
+if ($dPost -and [math]::Abs([double]$dPost.cash.expected - $formula) -lt 0.005) { Write-Host 'PASS  expected cash = float + cash in + voided cash - cash out'; $script:pass++ }
+else { Write-Host "FAIL  expected cash formula off: $($dPost.cash | ConvertTo-Json -Compress)"; $script:fail++ }
+# the cash was already counted before the void, so only the refund moves expected cash
+if ($dPost -and $dPre -and [math]::Abs(([double]$dPost.cash.expected - [double]$dPre.cash.expected) + 100) -lt 0.005) { Write-Host 'PASS  voiding with a refund lowers expected cash by exactly the refund'; $script:pass++ }
+else { Write-Host "FAIL  expected cash moved wrongly: pre $($dPre.cash.expected) post $($dPost.cash.expected)"; $script:fail++ }
+Add-Check -Label 'voiding the same sale twice is refused' -Expected 409 -Actual (Invoke-Api -Method POST -Uri "$Api/sales/$u4Id/void" -Headers $ownerH -Body '{"reason":"again"}').StatusCode
+$afterList = Invoke-Api -Method GET -Uri "$Api/day/sales" -Headers $ownerH
+if ($afterList.StatusCode -eq 200 -and @(($afterList.Body | ConvertFrom-Json).rows | Where-Object { $_.sale_id -eq $u4Id -and $_.status -eq 'void' }).Count -eq 1) { Write-Host 'PASS  the sales list now shows the sale as voided'; $script:pass++ }
+else { Write-Host "FAIL  sale not shown as voided: $($afterList.Body)"; $script:fail++ }
 
 
 Write-Host ''

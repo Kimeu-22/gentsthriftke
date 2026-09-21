@@ -425,6 +425,12 @@ app.post('/sync', { preHandler: [app.auth] }, async (req, reply) => {
               [op.client_uuid, op.product_id, -Math.abs(op.qty), req.staff.id, op.note || null]);
             return { movement_id: rows[0]?.id ?? null };
           }
+          case 'cash_out': {          // cash leaving the till: bank drop, supplier, bill, other
+            const { rows } = await c.query(
+              `SELECT sp_record_cash_out($1,$2,$3,$4,COALESCE($5::timestamptz, now())) AS id`,
+              [op.client_uuid, op.amount, op.reason, op.note || null, op.occurred_at || null]);
+            return { cash_out_id: rows[0].id };
+          }
           default:
             throw Object.assign(new Error(`Unknown operation "${op.type}"`), { code: '23514' });
         }
@@ -549,6 +555,50 @@ app.get('/day/summary', { preHandler: [app.auth, app.ownerOnly] }, withErrors(as
   });
 }));
 
+/* The owner's day lists: the sales of one day (with a Void button in the app) and
+ * the cash taken out of the till that day. Day edges come from the shop's own
+ * timezone, the same as fn_day_summary. Owner only. */
+const DAY_WINDOW = `WITH z AS (SELECT timezone AS tz FROM shop WHERE id = current_shop()),
+     d AS (SELECT COALESCE($1::date, (now() AT TIME ZONE z.tz)::date) AS day, z.tz FROM z)`;
+
+app.get('/day/sales', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  const date = req.query?.date ?? null;
+  if (date !== null && !validDay(date)) return reply.code(400).send({ error: 'Enter the date as YYYY-MM-DD' });
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `${DAY_WINDOW}
+       SELECT v.sale_id, v.occurred_at, v.status, v.customer_name, v.total, v.paid, st.name AS staff_name,
+              COALESCE((SELECT SUM(p.amount) FROM payment p WHERE p.sale_id = v.sale_id AND p.method = 'cash'), 0) AS cash_paid,
+              (SELECT string_agg(pr.name || ' x' || l.qty, ', ' ORDER BY pr.name)
+                 FROM sale_line l JOIN product pr ON pr.id = l.product_id WHERE l.sale_id = v.sale_id) AS items
+         FROM d, v_sale_totals v
+         JOIN staff st ON st.id = v.staff_id
+        WHERE v.occurred_at >= d.day::timestamp AT TIME ZONE d.tz
+          AND v.occurred_at <  (d.day + 1)::timestamp AT TIME ZONE d.tz
+        ORDER BY v.occurred_at DESC
+        LIMIT 100`, [date]);
+    reply.header('Cache-Control', 'no-store');
+    return { rows };
+  });
+}));
+
+app.get('/day/cash-out', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  const date = req.query?.date ?? null;
+  if (date !== null && !validDay(date)) return reply.code(400).send({ error: 'Enter the date as YYYY-MM-DD' });
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `${DAY_WINDOW}
+       SELECT c.id, c.amount, c.reason, c.note, c.sale_id, c.occurred_at, c.created_at, st.name AS staff_name
+         FROM d, cash_out c
+         JOIN staff st ON st.id = c.staff_id
+        WHERE c.occurred_at >= d.day::timestamp AT TIME ZONE d.tz
+          AND c.occurred_at <  (d.day + 1)::timestamp AT TIME ZONE d.tz
+        ORDER BY c.occurred_at DESC`, [date]);
+    reply.header('Cache-Control', 'no-store');
+    return { rows };
+  });
+}));
+
 /* Shop settings: report email, opening float, opening/closing time, trading days.
  * Owners are read-only on the shop table, so a change goes through the
  * owner-only function sp_update_shop_settings (12_shop_settings.sql), which
@@ -587,8 +637,15 @@ app.put('/shop/settings', { preHandler: [app.auth, app.ownerOnly] }, withErrors(
 app.post('/sales/:id/void', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const reason = (req.body?.reason || '').trim();
   if (!reason) return reply.code(400).send({ error: 'Say why it is being voided' });
+  // Optional: cash handed back to the customer from the till. It is recorded as a
+  // cash-out on the day it happened so the day's expected cash stays honest.
+  let refund = null;
+  if (req.body?.refund_cash != null) {
+    refund = Number(req.body.refund_cash);
+    if (!Number.isFinite(refund) || refund < 0) return reply.code(400).send({ error: 'Enter a valid refund amount' });
+  }
   return await asStaff(req.staff, async c => {
-    await c.query(`SELECT sp_void_sale($1,$2,$3)`, [req.params.id, req.staff.id, reason]);
+    await c.query(`SELECT sp_void_sale($1,$2,$3,$4)`, [req.params.id, req.staff.id, reason, refund > 0 ? refund : null]);
     return { voided: true };
   });
 }));

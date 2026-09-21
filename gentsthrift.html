@@ -531,6 +531,35 @@
     </form>
   </div>
 
+  <div id="cashout-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cashout-title">
+    <form id="cashout-form" class="modal-card">
+      <div class="eyebrow">GentsThriftKe</div>
+      <h2 id="cashout-title">Cash out</h2>
+      <p>Money taken out of the till. It is subtracted from the day's expected cash so a bank drop is not mistaken for a shortage.</p>
+      <label class="field"><span>Amount (KES)</span><input id="cashout-amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+      <label class="field"><span>What was it for?</span>
+        <select id="cashout-reason"><option value="bank_drop">Bank drop</option><option value="supplier">Supplier</option><option value="bill">Bill</option><option value="other">Other</option></select></label>
+      <label class="field"><span>Note <span class="hint" id="cashout-note-hint">optional</span></span><input id="cashout-note" type="text" autocomplete="off" maxlength="200"></label>
+      <div id="cashout-error" class="error" role="alert"></div>
+      <div class="modal-actions">
+        <button id="cashout-cancel" class="btn ghost" type="button">Cancel</button>
+        <button class="btn" type="submit">Save</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="yesno-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="yesno-title">
+    <form id="yesno-form" class="modal-card">
+      <div class="eyebrow">GentsThriftKe</div>
+      <h2 id="yesno-title">Please confirm</h2>
+      <p id="yesno-message"></p>
+      <div class="modal-actions">
+        <button id="yesno-no" class="btn ghost" type="button">No</button>
+        <button id="yesno-yes" class="btn" type="submit">Yes</button>
+      </div>
+    </form>
+  </div>
+
   <script type="module">
     import { SyncClient, makeUuid, AuthExpiredError } from '/sync.js';
 
@@ -630,6 +659,58 @@
           finish(input.value.trim());
         };
         $('#prompt-cancel').onclick = () => finish(null);
+      });
+    }
+
+    // Cash out dialog: resolves to { amount, reason, note } or null.
+    function askCashOut() {
+      return new Promise(resolve => {
+        const modal = $('#cashout-modal');
+        const amount = $('#cashout-amount');
+        const reason = $('#cashout-reason');
+        const note = $('#cashout-note');
+        const error = $('#cashout-error');
+        const finish = value => {
+          closeModal(modal);
+          document.removeEventListener('keydown', onKeyDown);
+          resolve(value);
+        };
+        const onKeyDown = event => { if (event.key === 'Escape') finish(null); };
+        const syncHint = () => { $('#cashout-note-hint').textContent = reason.value === 'other' ? 'required for Other' : 'optional'; };
+        amount.value = ''; note.value = ''; reason.value = 'bank_drop'; error.textContent = ''; syncHint();
+        reason.onchange = syncHint;
+        openModal(modal);
+        document.addEventListener('keydown', onKeyDown);
+        setTimeout(() => amount.focus(), 0);
+        $('#cashout-form').onsubmit = event => {
+          event.preventDefault();
+          const value = Number(amount.value.trim());
+          if (!Number.isFinite(value) || value <= 0) { error.textContent = 'Enter the amount taken out.'; return; }
+          if (reason.value === 'other' && !note.value.trim()) { error.textContent = 'Say what "Other" was for.'; return; }
+          finish({ amount: value, reason: reason.value, note: note.value.trim() });
+        };
+        $('#cashout-cancel').onclick = () => finish(null);
+      });
+    }
+
+    // Yes / No dialog: resolves to true, false, or null when dismissed.
+    function askYesNo(message, yes = 'Yes', no = 'No') {
+      return new Promise(resolve => {
+        const modal = $('#yesno-modal');
+        const finish = value => {
+          closeModal(modal);
+          document.removeEventListener('keydown', onKeyDown);
+          resolve(value);
+        };
+        const onKeyDown = event => { if (event.key === 'Escape') finish(null); };
+        $('#yesno-message').textContent = message;
+        $('#yesno-yes').textContent = yes;
+        $('#yesno-no').textContent = no;
+        openModal(modal);
+        document.addEventListener('keydown', onKeyDown);
+        setTimeout(() => $('#yesno-yes').focus(), 0);
+        $('#yesno-form').onsubmit = event => { event.preventDefault(); finish(true); };
+        $('#yesno-no').onclick = () => finish(false);
       });
     }
 
@@ -862,9 +943,12 @@
         <section class="card">
           <div class="card-head">
             <div class="grow"><div class="eyebrow">Stock ledger</div><h2>What is on the shelf</h2></div>
-            ${shiftOpen
-              ? '<button id="close-shift" class="btn secondary">Close shift</button>'
-              : '<button id="open-shift" class="btn secondary">Open shift</button>'}
+            <div class="row">
+              <button id="cash-out" class="btn ghost">Cash out</button>
+              ${shiftOpen
+                ? '<button id="close-shift" class="btn secondary">Close shift</button>'
+                : '<button id="open-shift" class="btn secondary">Open shift</button>'}
+            </div>
           </div>
           <div class="table-wrap stack-sm"><table><thead><tr><th>Item</th><th>Category</th><th class="t-num">On hand</th><th>Status</th>${role === 'owner' ? '<th class="t-num">Cost</th>' : ''}</tr></thead><tbody>
           ${products.map(product => `<tr>
@@ -890,6 +974,7 @@
           <label class="field"><span>Unit cost <span class="hint">if adding stock</span></span><input id="new-product-cost" type="number" min="0" step="0.01" placeholder="KES"></label>
           <button id="add-product" class="btn">Add product</button></div></section>` : ''}
         ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Manage products</h2><div id="manage-products-wrap"><div class="skeleton"><i></i><i></i><i></i></div></div></section>` : ''}`;
+      $('#cash-out').onclick = cashOutFlow;
       if (shiftOpen) $('#close-shift').onclick = closeShift; else $('#open-shift').onclick = openShiftFromStock;
       if (role === 'owner') $('#record-movement').onclick = recordMovement;
       if (role === 'owner') $('#add-product').onclick = addNewProduct;
@@ -958,6 +1043,15 @@
       await sync.queue(operation);
       toast(`${type === 'delivery' ? 'Delivery' : 'Write-off'} queued.`);
       renderStock();
+    }
+
+    async function cashOutFlow() {
+      const entry = await askCashOut();
+      if (!entry) return;
+      try {
+        await sync.recordCashOut(entry);
+        toast(navigator.onLine ? 'Cash out saved.' : 'Saved on this phone. It will sync when you are online.');
+      } catch (error) { toast(error.message); }
     }
 
     async function closeShift() {
@@ -1072,7 +1166,8 @@
         `Credit still owed: KES ${plain(s.credit_owed.amount)}`,
         `Items sold: ${s.items.units}`,
         `Voids: ${s.voids.count} (KES ${plain(s.voids.value)})`,
-        `Expected cash: KES ${plain(s.cash.expected)} (float ${plain(s.cash.opening_float)} + cash in ${plain(s.cash.cash_in)})`,
+        `Cash out: KES ${plain(s.cash.cash_out)}`,
+        `Expected cash: KES ${plain(s.cash.expected)} (float ${plain(s.cash.opening_float)} + cash in ${plain(Number(s.cash.cash_in) + Number(s.cash.voided_cash_in))} - cash out ${plain(s.cash.cash_out)})`,
       ].join('\n');
     }
 
@@ -1095,6 +1190,8 @@
       paint('<div class="skeleton"><i></i><i></i><i></i><i></i></div>');
 
       let s;
+      let daySales;
+      let dayOuts;
       let queued = 0;
       try {
         let date;   // today: leave it out and let the server pick Nairobi's today
@@ -1102,7 +1199,7 @@
           date = nairobiDay(-1);
           if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("This phone could not work out yesterday's date.");
         }
-        s = await sync.daySummary(date);
+        [s, daySales, dayOuts] = await Promise.all([sync.daySummary(date), sync.daySales(date), sync.dayCashOuts(date)]);
         queued = await sync.queueCount();
       } catch (error) {
         if (loadId !== dayLoadId || error instanceof AuthExpiredError) return;
@@ -1116,7 +1213,7 @@
       const pending = queued
         ? `<p class="dnote warn">${escapeHtml(plural(queued, 'change', 'changes'))} on this phone ${queued === 1 ? 'is' : 'are'} still waiting to sync, so these figures may be incomplete.</p>`
         : '';
-      if (!s.sales.count && !mi.all.total && !s.voids.count) {
+      if (!s.sales.count && !mi.all.total && !s.voids.count && !cash.cash_out_count) {
         paint(`<div class="empty">No sales or payments recorded for ${escapeHtml(dayLabel(s.date))}.</div>${pending}`);
         return;
       }
@@ -1129,7 +1226,7 @@
           <div class="stat is-key"><span class="k">Sales</span><span class="v">${escapeHtml(money(s.sales.total))}</span><span class="s">${escapeHtml(plural(s.sales.count, 'sale', 'sales'))}</span></div>
           <div class="stat is-pos"><span class="k">Money in</span><span class="v">${escapeHtml(money(mi.all.total))}</span><span class="s">Incl. debts collected</span></div>
           <div class="stat is-warn"><span class="k">Credit owed</span><span class="v">${escapeHtml(money(s.credit_owed.amount))}</span><span class="s">${escapeHtml(plural(s.credit_owed.count, 'sale', 'sales'))} unpaid</span></div>
-          <div class="stat"><span class="k">Expected cash</span><span class="v">${escapeHtml(money(cash.expected))}</span><span class="s">Float + cash in</span></div>
+          <div class="stat"><span class="k">Expected cash</span><span class="v">${escapeHtml(money(cash.expected))}</span><span class="s">Float + cash in − out</span></div>
         </div>
 
         <h3 class="section-gap">Money in (KES)</h3>
@@ -1146,9 +1243,65 @@
 
         <h3 class="section-gap">Cash drawer</h3>
         ${line('Opening float', money(cash.opening_float))}${line('Cash received', money(cash.cash_in))}${line('Expected cash', money(cash.expected))}
-        <p class="dnote">Expected cash = the shop's default float plus cash received on completed sales. No counted drawer or cash paid out is recorded yet.</p>
+        ${cash.cash_out_count ? line('Cash out', `− ${money(cash.cash_out)}`) : ''}
+        <p class="dnote">Expected cash = the shop's default float + cash received (including cash on sales voided later) − cash out. The counted drawer is not recorded yet.</p>
+
+        <h3 class="section-gap">Cash out · ${escapeHtml(plural(dayOuts.rows.length, 'entry', 'entries'))}</h3>
+        ${dayOuts.rows.length ? dayOuts.rows.map(row => line(
+          [REASON_LABELS[row.reason] || row.reason, row.staff_name, dayTime(row.occurred_at), row.note].filter(Boolean).join(' · '),
+          money(row.amount))).join('') : '<div class="empty">No cash taken out.</div>'}
+
+        <h3 class="section-gap">Sales · ${escapeHtml(plural(daySales.rows.length, 'sale', 'sales'))}</h3>
+        ${daySales.rows.length ? `<div class="rows">${daySales.rows.map(row => `
+          <div class="rowcard">
+            <div class="rowcard-head">
+              <div>
+                <div class="who">${escapeHtml(row.customer_name || 'Walk-in')}</div>
+                <div class="meta">${escapeHtml(dayTime(row.occurred_at))} · ${escapeHtml(row.staff_name)} · ${escapeHtml(row.items || '')}</div>
+              </div>
+              <div class="owes" style="color:var(--ink)">${escapeHtml(money(row.total))}</div>
+            </div>
+            <div class="row" style="margin-top:var(--s3);justify-content:space-between">
+              <span class="meta">${escapeHtml(money(row.paid))} paid</span>
+              ${row.status === 'void'
+                ? '<span class="pill out">Voided</span>'
+                : `<button type="button" class="btn danger small" data-void="${escapeHtml(row.sale_id)}" data-cash="${escapeHtml(row.cash_paid)}">Void</button>`}
+            </div>
+          </div>`).join('')}</div>` : '<div class="empty">No sales.</div>'}
         ${pending}
         <div class="dactions"><a class="btn secondary" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text=${encodeURIComponent(daySummaryText(s))}">Share on WhatsApp</a></div>`);
+      card.querySelectorAll('[data-void]').forEach(button => button.onclick = () =>
+        voidSaleFlow(button.dataset.void, Number(button.dataset.cash || 0)));
+    }
+
+    const REASON_LABELS = { bank_drop: 'Bank drop', supplier: 'Supplier', bill: 'Bill', other: 'Other', refund: 'Refund' };
+    const dayTime = (iso) => new Date(iso).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Africa/Nairobi' });
+
+    // Owner only. A void puts the stock back. If cash was handed back to the customer
+    // it is recorded as a cash out, so the day's expected cash still matches the drawer.
+    async function voidSaleFlow(saleId, cashPaid) {
+      const reason = await askForText('Why is this sale being voided? Its stock goes back on the shelf.', '', 'Reason');
+      if (reason === null) return;
+      if (!reason) return toast('Say why the sale is being voided.');
+      let refundCash = null;
+      if (cashPaid > 0) {
+        const refunded = await askYesNo(`Was cash refunded to the customer? This sale took ${money(cashPaid)} in cash.`, 'Yes, cash refunded', 'No refund');
+        if (refunded === null) return;
+        if (refunded) {
+          const typed = await askForAmount(`Leave blank to refund all ${money(cashPaid)}.`, 'Refund (KES)');
+          if (typed === null) return;
+          refundCash = typed === '' ? cashPaid : Number(typed);
+          if (!Number.isFinite(refundCash) || refundCash <= 0 || refundCash > cashPaid) return toast(`Enter a refund between 1 and ${money(cashPaid)}.`);
+        }
+      }
+      try {
+        await sync.voidSale(saleId, { reason, refundCash });
+        products = await sync.refreshCatalogue();
+        toast('Sale voided.');
+      } catch (error) {
+        if (!(error instanceof AuthExpiredError)) toast(error.message);
+      }
+      renderDayCard();
     }
 
     /* ---------- Shop settings (owner only, opened from the account menu) ---------- */

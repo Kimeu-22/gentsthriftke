@@ -137,6 +137,181 @@ DO $$ BEGIN
 EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'PASS  attendant cannot change settings'; END $$;
 RESET ROLE;
 
+\echo ''
+\echo '=== 2b  cash out, refunds, honest expected cash ====================='
+\echo '    shop Z float 1000. 10 Mar: S1 1500 cash; S2 2000 (500 cash + 1500 M-Pesa);'
+\echo '    S3 1000 cash voided 10 Mar (refunded); S4 800 cash sold 9 Mar, voided 10 Mar'
+\echo '    (not refunded); S5 300 cash on Sunday 15 Mar.'
+
+RESET ROLE;
+INSERT INTO product (name, category, sell_price, shop_id) VALUES ('ZTee', 'Casual', 500, :'sz');
+
+INSERT INTO sale (client_uuid, staff_id, shop_id, occurred_at, note) VALUES
+  (gen_random_uuid(), :'zo', :'sz', '2026-03-10 09:00+03', 'dc-S1'),
+  (gen_random_uuid(), :'zo', :'sz', '2026-03-10 10:00+03', 'dc-S2'),
+  (gen_random_uuid(), :'zo', :'sz', '2026-03-15 10:00+03', 'dc-S5');
+INSERT INTO sale (client_uuid, staff_id, shop_id, occurred_at, note, status, voided_by, voided_at, void_reason) VALUES
+  (gen_random_uuid(), :'zo', :'sz', '2026-03-10 11:00+03', 'dc-S3', 'void', :'zo', '2026-03-10 15:00+03', 'test'),
+  (gen_random_uuid(), :'zo', :'sz', '2026-03-09 12:00+03', 'dc-S4', 'void', :'zo', '2026-03-10 16:00+03', 'test');
+INSERT INTO sale_line (sale_id, product_id, qty, unit_price, unit_cost)
+SELECT s.id, (SELECT id FROM product WHERE name = 'ZTee' AND shop_id = :'sz'), 1, v.price, 100
+  FROM (VALUES ('dc-S1',1500),('dc-S2',2000),('dc-S3',1000),('dc-S4',800),('dc-S5',300)) v(note, price)
+  JOIN sale s ON s.note = v.note AND s.shop_id = :'sz';
+INSERT INTO payment (sale_id, client_uuid, method, amount, received_at, staff_id, shop_id)
+SELECT s.id, gen_random_uuid(), v.method::pay_method, v.amount, v.at::timestamptz, s.staff_id, s.shop_id
+  FROM (VALUES ('dc-S1','cash',1500,'2026-03-10 09:00+03'),
+               ('dc-S2','cash', 500,'2026-03-10 10:00+03'),
+               ('dc-S2','mpesa',1500,'2026-03-10 10:00+03'),
+               ('dc-S3','cash',1000,'2026-03-10 11:00+03'),
+               ('dc-S4','cash', 800,'2026-03-09 12:00+03'),
+               ('dc-S5','cash', 300,'2026-03-15 10:00+03')) v(note, method, amount, at)
+  JOIN sale s ON s.note = v.note AND s.shop_id = :'sz';
+-- the refund of S3, a bank drop and a supplier payment, all on 10 Mar
+INSERT INTO cash_out (client_uuid, shop_id, amount, reason, note, sale_id, staff_id, occurred_at)
+SELECT gen_random_uuid(), :'sz', 1000, 'refund', 'Void: test', s.id, :'zo', '2026-03-10 15:00+03'
+  FROM sale s WHERE s.note = 'dc-S3' AND s.shop_id = :'sz';
+INSERT INTO cash_out (client_uuid, shop_id, amount, reason, staff_id, occurred_at) VALUES
+  (gen_random_uuid(), :'sz', 2000, 'bank_drop', :'zo', '2026-03-10 18:00+03');
+INSERT INTO cash_out (client_uuid, shop_id, amount, reason, note, staff_id, occurred_at) VALUES
+  (gen_random_uuid(), :'sz', 300, 'supplier', 'water', :'zo', '2026-03-10 19:00+03');
+
+CREATE FUNCTION dcs(d date, path text) RETURNS numeric LANGUAGE sql STABLE AS $$
+  SELECT (fn_day_summary(d) #>> string_to_array(path, ','))::numeric $$;
+
+\echo '    --- shop Z owner, Tuesday 10 Mar ---'
+SELECT set_config('app.staff_id', :'zo', true);
+SET LOCAL ROLE gt_owner;
+SELECT t('10 Mar sales count (voids excluded)',   dcs('2026-03-10','sales,count'), 2);
+SELECT t('10 Mar sales total',                    dcs('2026-03-10','sales,total'), 3500);
+SELECT t('10 Mar money in cash (voided excluded)', dcs('2026-03-10','money_in,all,cash'), 2000);
+SELECT t('10 Mar money in M-Pesa',                dcs('2026-03-10','money_in,all,mpesa'), 1500);
+SELECT t('10 Mar money in total',                 dcs('2026-03-10','money_in,all,total'), 3500);
+SELECT t('10 Mar cash in',                        dcs('2026-03-10','cash,cash_in'), 2000);
+SELECT t('10 Mar cash on sales void now',         dcs('2026-03-10','cash,voided_cash_in'), 1000);
+SELECT t('10 Mar cash out total',                 dcs('2026-03-10','cash,cash_out'), 3300);
+SELECT t('10 Mar refunds',                        dcs('2026-03-10','cash,refunds'), 1000);
+SELECT t('10 Mar cash-out entries',               dcs('2026-03-10','cash,cash_out_count'), 3);
+SELECT t('10 Mar expected = 1000+2000+1000-3300', dcs('2026-03-10','cash,expected'), 700);
+SELECT t('10 Mar voids count (by voided_at)',     dcs('2026-03-10','voids,count'), 2);
+SELECT t('10 Mar voids value',                    dcs('2026-03-10','voids,value'), 1800);
+\echo '    --- Monday 9 Mar: only the cash of a sale that was voided later ---'
+SELECT t('9 Mar sales count',                     dcs('2026-03-09','sales,count'), 0);
+SELECT t('9 Mar cash in',                         dcs('2026-03-09','cash,cash_in'), 0);
+SELECT t('9 Mar cash on sales void now',          dcs('2026-03-09','cash,voided_cash_in'), 800);
+SELECT t('9 Mar expected = 1000+0+800',           dcs('2026-03-09','cash,expected'), 1800);
+\echo '    --- Sunday 15 Mar and an empty day ---'
+SELECT t('Sunday expected = 1000+300',            dcs('2026-03-15','cash,expected'), 1300);
+SELECT t('empty day cash out is 0 not null',      dcs('2026-03-20','cash,cash_out'), 0);
+SELECT t('empty day expected = float only',       dcs('2026-03-20','cash,expected'), 1000);
+\echo '    --- owner reads the list; history cannot be edited ---'
+SELECT t('owner sees the 3 cash-out rows on the table',
+         (SELECT count(*) FROM cash_out WHERE occurred_at::date IN ('2026-03-10')), 3);
+
+\echo '    --- refunds through sp_void_sale (dated today, so nothing above changes) ---'
+RESET ROLE;
+INSERT INTO sale (client_uuid, staff_id, shop_id, note) VALUES
+  (gen_random_uuid(), :'zo', :'sz', 'dc-T1'), (gen_random_uuid(), :'zo', :'sz', 'dc-T2'), (gen_random_uuid(), :'zo', :'sz', 'dc-T3');
+INSERT INTO sale_line (sale_id, product_id, qty, unit_price, unit_cost)
+SELECT s.id, (SELECT id FROM product WHERE name = 'ZTee' AND shop_id = :'sz'), 1, v.price, 100
+  FROM (VALUES ('dc-T1',400),('dc-T2',200),('dc-T3',100)) v(note, price)
+  JOIN sale s ON s.note = v.note AND s.shop_id = :'sz';
+INSERT INTO payment (sale_id, client_uuid, method, amount, staff_id, shop_id)
+SELECT s.id, gen_random_uuid(), 'cash', v.amount, s.staff_id, s.shop_id
+  FROM (VALUES ('dc-T1',400),('dc-T2',200),('dc-T3',100)) v(note, amount)
+  JOIN sale s ON s.note = v.note AND s.shop_id = :'sz';
+SELECT set_config('app.staff_id', :'zo', true);
+SET LOCAL ROLE gt_owner;
+SELECT t('today, three cash sales: 1000 + 700',  (fn_day_summary(NULL)->'cash'->>'expected')::numeric, 1700);
+SELECT sp_void_sale((SELECT id FROM sale WHERE note = 'dc-T1'), :'zo', 'x', 400);
+SELECT t('T1 voided with a 400 refund: 1700 - 400',  (fn_day_summary(NULL)->'cash'->>'expected')::numeric, 1300);
+SELECT t('...and it shows as a 400 refund',          (fn_day_summary(NULL)->'cash'->>'refunds')::numeric, 400);
+SELECT sp_void_sale((SELECT id FROM sale WHERE note = 'dc-T2'), :'zo', 'mistake, no refund');
+SELECT t('T2 voided with no refund: cash stays in the drawer', (fn_day_summary(NULL)->'cash'->>'expected')::numeric, 1300);
+DO $$ BEGIN
+  PERFORM sp_void_sale((SELECT id FROM sale WHERE note = 'dc-T3'), current_staff(), 'x', 150);
+  RAISE NOTICE 'FAIL  refund above the cash paid accepted';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS  a refund above the cash paid is refused'; END $$;
+SELECT t('...and that sale is still complete after the failed void',
+         (SELECT (status = 'complete')::int FROM sale WHERE note = 'dc-T3'), 1);
+DO $$ BEGIN
+  PERFORM sp_void_sale((SELECT id FROM sale WHERE note = 'dc-T1'), current_staff(), 'again');
+  RAISE NOTICE 'FAIL  voided the same sale twice';
+EXCEPTION WHEN raise_exception THEN RAISE NOTICE 'PASS  a second void of the same sale is refused'; END $$;
+DO $$ BEGIN
+  PERFORM sp_void_sale((SELECT id FROM sale WHERE note = 'dc-T3'), current_staff(), 'x', 0);
+  RAISE NOTICE 'PASS  a zero refund voids without a cash-out';
+EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'FAIL  zero refund void failed: %', SQLERRM; END $$;
+SELECT t('zero refund made no cash-out row', (fn_day_summary(NULL)->'cash'->>'cash_out_count')::numeric, 1);
+DO $$ BEGIN
+  PERFORM sp_void_sale((SELECT id FROM sale WHERE note = 'dc-S5'), gen_random_uuid(), 'x');
+  RAISE NOTICE 'FAIL  void accepted another actor id';
+EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'PASS  a void cannot claim to be someone else'; END $$;
+
+\echo '    --- cash out through the function, by the attendant ---'
+SELECT set_config('app.staff_id', :'za', true);
+SET LOCAL ROLE gt_attendant;
+SELECT sp_record_cash_out('e2000000-0000-4000-8000-000000000001', 50, 'supplier', 'tea', now());
+SELECT sp_record_cash_out('e2000000-0000-4000-8000-000000000001', 50, 'supplier', 'tea', now());
+DO $$ BEGIN
+  PERFORM sp_record_cash_out(gen_random_uuid(), 10, 'refund');
+  RAISE NOTICE 'FAIL  attendant recorded a refund';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS  the function refuses reason refund'; END $$;
+DO $$ BEGIN
+  PERFORM sp_record_cash_out(gen_random_uuid(), 10, 'other');
+  RAISE NOTICE 'FAIL  other without a note accepted';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS  other needs a note'; END $$;
+DO $$ BEGIN
+  PERFORM sp_record_cash_out(gen_random_uuid(), 0, 'bill');
+  RAISE NOTICE 'FAIL  zero amount accepted';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS  a zero amount is refused'; END $$;
+DO $$ BEGIN
+  PERFORM sp_record_cash_out(gen_random_uuid(), 10, 'bill', NULL, now() - interval '3 days');
+  RAISE NOTICE 'FAIL  a 3-day-old cash out accepted';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS  a cash out older than 48 hours is refused'; END $$;
+DO $$ BEGIN
+  PERFORM 1 FROM cash_out;
+  RAISE NOTICE 'FAIL  attendant read the cash_out table';
+EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'PASS  attendant cannot read cash-out records'; END $$;
+DO $$ BEGIN
+  DELETE FROM cash_out;
+  RAISE NOTICE 'FAIL  attendant deleted cash-out records';
+EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'PASS  attendant cannot delete cash-out records'; END $$;
+DO $$ BEGIN
+  PERFORM fn_day_summary('2026-03-10');
+  RAISE NOTICE 'FAIL  attendant ran the day summary';
+EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'PASS  attendant still cannot run the day summary'; END $$;
+DO $$ BEGIN
+  PERFORM sp_void_sale((SELECT id FROM sale WHERE note = 'dc-S5'), current_staff(), 'x');
+  RAISE NOTICE 'FAIL  attendant voided a sale';
+EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'PASS  attendant cannot void a sale'; END $$;
+RESET ROLE;
+SELECT t('replaying the same client_uuid made one row',
+         (SELECT count(*) FROM cash_out WHERE client_uuid = 'e2000000-0000-4000-8000-000000000001'), 1);
+SELECT t('the row is stamped with the attendant and shop Z',
+         (SELECT (staff_id = :'za' AND shop_id = :'sz')::int FROM cash_out WHERE client_uuid = 'e2000000-0000-4000-8000-000000000001'), 1);
+DO $$ BEGIN
+  UPDATE cash_out SET amount = 1;
+  RAISE NOTICE 'FAIL  a cash-out row was edited';
+EXCEPTION WHEN raise_exception THEN RAISE NOTICE 'PASS  cash-out rows can never be edited'; END $$;
+DO $$ BEGIN
+  DELETE FROM cash_out;
+  RAISE NOTICE 'FAIL  a cash-out row was deleted';
+EXCEPTION WHEN raise_exception THEN RAISE NOTICE 'PASS  cash-out rows can never be deleted'; END $$;
+
+\echo '    --- shop W sees none of shop Z ---'
+SELECT set_config('app.staff_id', :'wo', true);
+SET LOCAL ROLE gt_owner;
+SELECT t('W sees no cash-out rows',            (SELECT count(*) FROM cash_out), 0);
+SELECT t('W 10 Mar cash out',                  dcs('2026-03-10','cash,cash_out'), 0);
+SELECT t('W 10 Mar sales',                     dcs('2026-03-10','sales,count'), 0);
+SELECT t('W 10 Mar expected = its own float',  dcs('2026-03-10','cash,expected'), 250);
+DO $$ BEGIN
+  PERFORM sp_void_sale((SELECT id FROM sale WHERE note = 'dc-S5' LIMIT 1), current_staff(), 'x');
+  RAISE NOTICE 'FAIL  W owner voided a shop Z sale';
+EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'PASS  W owner cannot void a shop Z sale'; END $$;
+RESET ROLE;
+DROP FUNCTION dcs(date, text);
+
 ROLLBACK;
 \echo ''
 \echo 'Rolled back. The database is exactly as it was.'
