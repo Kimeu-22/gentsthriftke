@@ -522,6 +522,33 @@ app.get('/dashboard', { preHandler: [app.auth, app.ownerOnly] }, withErrors(asyn
   });
 }));
 
+/* The day summary: one Nairobi calendar day of sales, money in and voids.
+ * All of it is computed by fn_day_summary (11_shop_day.sql), which is granted
+ * to gt_owner only, so even a mistake in this route cannot show an attendant
+ * a figure. `date` is optional and defaults to today in Africa/Nairobi. */
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+function validDay(s) {
+  if (typeof s !== 'string' || !DAY_RE.test(s)) return false;
+  const year = Number(s.slice(0, 4));
+  const d = new Date(`${s}T00:00:00Z`);
+  // toISOString round-trip rejects 2026-02-30 and 2026-13-01.
+  return year >= 2000 && year <= 2100 && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+app.get('/day/summary', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  const date = req.query?.date ?? null;
+  if (date !== null && !validDay(date)) {
+    return reply.code(400).send({ error: 'Enter the date as YYYY-MM-DD' });
+  }
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(`SELECT fn_day_summary($1::date) AS summary`, [date]);
+    // NULL means the database itself decided this caller is not an owner.
+    if (!rows[0]?.summary) return reply.code(403).send({ error: 'Only the owner can do that' });
+    reply.header('Cache-Control', 'no-store');
+    return rows[0].summary;
+  });
+}));
+
 app.post('/sales/:id/void', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const reason = (req.body?.reason || '').trim();
   if (!reason) return reply.code(400).send({ error: 'Say why it is being voided' });

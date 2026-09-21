@@ -330,6 +330,18 @@ export class SyncClient {
     return this.authRequest('/dashboard');
   }
 
+  async daySummary(date) {
+    // The owner's day card only. An attendant session must never even ask.
+    if (this.session?.staff?.role !== 'owner') throw new Error('Only the owner can do that');
+    if (!navigator.onLine) {
+      const error = new Error('You are offline. The day summary needs a connection.');
+      error.isNetworkError = true;
+      throw error;
+    }
+    const query = date ? `?date=${encodeURIComponent(date)}` : '';
+    return this.authRequest(`/day/summary${query}`);   // 401 -> logout + AuthExpiredError, as elsewhere
+  }
+
   async changeOwnPin(currentPin, newPin) {
     return this.authRequest('/auth/change-pin', {
       method: 'POST',
