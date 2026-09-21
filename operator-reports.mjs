@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /* ---------------------------------------------------------------------------
  * For the APP OPERATOR only: approve or reject the KES 100 payments owners send
- * to unlock a quarter, half-year or year report (17_report_paywall.sql).
+ * for a DAY PASS to the quarter, half-year and year reports (17_report_paywall.sql).
  *
  * Owners pay by M-Pesa and send the 10-character M-Pesa code in the app. Check each
  * one against YOUR OWN M-Pesa statement (right code, KES 100 received, right time)
- * before approving. This connects with ADMIN_DATABASE_URL, so owners can never
- * approve their own payments.
+ * before approving. Approving opens every paid report for that shop until midnight
+ * (shop time) TODAY, so approve promptly. This connects with ADMIN_DATABASE_URL, so
+ * owners can never approve their own payments.
  *
  * Usage (from backend/, with .env holding ADMIN_DATABASE_URL):
  *   node --env-file=.env operator-reports.mjs list [--all]
@@ -31,13 +32,6 @@ function parseArgs(argv) {
   return out;
 }
 
-const periodLabel = (granularity, start) => {
-  const y = start.slice(0, 4), m = Number(start.slice(5, 7));
-  if (granularity === 'quarter') return `Q${Math.floor((m - 1) / 3) + 1} ${y}`;
-  if (granularity === 'half') return `${m <= 6 ? 'H1 (Jan-Jun)' : 'H2 (Jul-Dec)'} ${y}`;
-  return `Year ${y}`;
-};
-
 const args = parseArgs(process.argv.slice(2));
 const [command, idArg] = args._;
 if (!process.env.ADMIN_DATABASE_URL) {
@@ -55,14 +49,14 @@ const client = new pg.Client({ connectionString: ADMIN, ssl });
 await client.connect();
 try {
   const rows = (await client.query(`
-    SELECT rp.id, rp.status, rp.granularity, to_char(rp.period_start,'YYYY-MM-DD') AS period_start, rp.amount, rp.mpesa_code,
+    SELECT rp.id, rp.status, to_char(rp.valid_on,'YYYY-MM-DD') AS valid_on, rp.amount, rp.mpesa_code,
            to_char(rp.requested_at AT TIME ZONE sh.timezone, 'YYYY-MM-DD HH24:MI') AS requested, sh.name AS shop,
            st.name AS owner, st.phone AS phone, rp.decided_by, rp.decision_note
       FROM report_purchase rp JOIN shop sh ON sh.id = rp.shop_id JOIN staff st ON st.id = rp.requested_by
      ${command === 'list' && args.all ? '' : command === 'list' ? "WHERE rp.status = 'pending'" : 'WHERE rp.id::text LIKE $1'}
      ORDER BY rp.requested_at`, command === 'list' ? [] : [`${String(idArg || '').toLowerCase()}%`])).rows;
 
-  const show = (r) => `  ${r.id.slice(0, 8)}  ${r.status.padEnd(8)}  ${periodLabel(r.granularity, r.period_start).padEnd(16)}  KES ${Number(r.amount)}  code ${r.mpesa_code}  ${r.requested}\n            ${r.shop} - ${r.owner} (${r.phone})${r.decided_by ? `  [${r.decided_by}]` : ''}${r.decision_note ? `  note: ${r.decision_note}` : ''}`;
+  const show = (r) => `  ${r.id.slice(0, 8)}  ${r.status.padEnd(8)}  KES ${Number(r.amount)}  code ${r.mpesa_code}  ${r.requested}${r.valid_on ? `  pass for ${r.valid_on}` : ''}\n            ${r.shop} - ${r.owner} (${r.phone})${r.decided_by ? `  [${r.decided_by}]` : ''}${r.decision_note ? `  note: ${r.decision_note}` : ''}`;
 
   if (command === 'list') {
     if (!rows.length) console.log(args.all ? 'No report payments yet.' : 'Nothing is waiting for approval.');
@@ -76,11 +70,12 @@ try {
     console.log(`${apply(approve)} this payment:`);
     console.log(show(r));
     if (!approve && !String(args.note || '').trim()) { console.error('\nSay why with --note "..." (the owner sees it).'); process.exit(1); }
+    if (approve) console.log('\nApproving opens every quarter, half-year and year report for this shop until midnight (shop time) today.');
     if (!args.apply) { console.log('\nDry run only. Add --apply to do it.'); }
     else {
       const res = (await client.query('SELECT sp_decide_report_purchase($1::uuid, $2::boolean, $3::text, $4::text) AS r',
         [r.id, approve, args.note || null, args.operator || 'operator'])).rows[0].r;
-      console.log(`\nDone: ${res.status}.`);
+      console.log(`\nDone: ${res.status}${res.valid_on ? ` (open until midnight of ${res.valid_on})` : ''}.`);
     }
   }
 } catch (e) {

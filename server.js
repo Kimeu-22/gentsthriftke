@@ -626,11 +626,11 @@ app.post('/day/count', { preHandler: [app.auth, app.ownerOnly] }, withErrors(asy
 /* Owner reports (15_reports.sql, 17_report_paywall.sql). Everything is computed and gated by
  * fn_report, which is granted to gt_owner alone; NULL means the database refused the caller.
  * Day, week and month are free. A quarter, half-year or year comes back as { locked: true, ... }
- * until the operator has approved the owner's KES 100 M-Pesa payment for that period.
+ * unless the shop has a DAY PASS: one KES 100 M-Pesa payment, approved by the operator, opens every
+ * paid report until midnight (shop time) of the day it was approved.
  * REPORT_PAY_TO is free text telling the owner where to send the money (e.g. "Till 123456,
- * GentsThriftKe"); it lives in the environment so the operator can change it without a deploy of code. */
+ * GentsThriftKe"); it lives in the environment so the operator can change it without a code change. */
 const REPORT_GRANULARITIES = ['day', 'week', 'month', 'quarter', 'half', 'year'];
-const PAID_GRANULARITIES   = ['quarter', 'half', 'year'];
 app.get('/reports', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const g = req.query?.granularity;
   const date = req.query?.date ?? null;
@@ -649,18 +649,12 @@ app.get('/reports', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async 
 }));
 
 app.post('/reports/purchase', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
-  const g = req.body?.granularity;
-  const date = req.body?.date ?? null;
   const code = req.body?.mpesa_code;
-  if (typeof g !== 'string' || !PAID_GRANULARITIES.includes(g)) {
-    return reply.code(400).send({ error: 'Only quarter, half-year and year reports are paid for' });
-  }
-  if (date !== null && !validDay(date)) return reply.code(400).send({ error: 'Enter the date as YYYY-MM-DD' });
   if (typeof code !== 'string' || !/^[A-Za-z0-9]{10}$/.test(code.trim())) {
     return reply.code(400).send({ error: 'Enter the 10-character M-Pesa code from your payment message' });
   }
   return await asStaff(req.staff, async c => {
-    const { rows } = await c.query(`SELECT sp_request_report($1::text, $2::date, $3::text) AS r`, [g, date, code]);
+    const { rows } = await c.query(`SELECT sp_request_report($1::text) AS r`, [code]);
     reply.code(201);
     return rows[0].r;
   });
