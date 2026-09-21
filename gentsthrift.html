@@ -349,6 +349,25 @@
     .day-inner { min-height: 0; overflow: hidden; }
     .day-open .day-inner { padding-top: var(--s4); }
     .day-body-top { display: flex; margin-bottom: var(--s3); }
+
+    /* ---------- fold tiles: a title bar that shrinks / expands its content ---------- */
+    .fold-h { margin: 0; }
+    .fold-head { display: flex; align-items: center; gap: var(--s3); width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--r-md); }
+    .fold-head .grow { flex: 1 1 auto; min-width: 0; display: block; }
+    .fold-head .eyebrow { display: block; font-family: var(--font-sans); }
+    .fold-title { display: block; }
+    .fold-glance { display: block; margin-top: 4px; font-family: var(--font-sans); font-size: 13px; font-weight: 400; letter-spacing: 0; line-height: 1.4; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+    .fold-glance b { color: var(--ink); font-weight: 750; }
+    .fold-chev { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--r-pill); background: var(--paper-2); color: var(--ink-soft); transition: transform .25s ease; }
+    .fold-chev svg { width: 18px; height: 18px; }
+    .fold-open > .fold-h .fold-chev { transform: rotate(180deg); }
+    .fold-collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .25s ease; }
+    .fold-open > .fold-collapse { grid-template-rows: 1fr; }
+    .fold-inner { min-height: 0; overflow: hidden; }
+    .fold-open > .fold-collapse > .fold-inner { padding-top: var(--s4); }
+    .fold-actions { margin-top: var(--s3); }
+    .fold-inline { padding-top: var(--s3); border-top: 1px solid var(--line-soft); }
+    .fold-inline .fold-chev { width: 30px; height: 30px; }
     @media (max-width: 900px) { .daytoggle { width: 100%; } .daytoggle button { flex: 1; } .dactions .btn { width: 100%; } }
 
     /* ---------- shop settings ---------- */
@@ -608,6 +627,40 @@
     };
     const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
     const skeleton = () => '<section class="card"><div class="skeleton"><i></i><i></i><i></i><i></i></div></section>';
+
+    /* ---------- Fold tiles ----------
+     * A tile is a title bar (one button, with a chevron and an optional one-line glance) over a
+     * body that shrinks to nothing and expands again. Each tile remembers open/closed on this
+     * phone only (localStorage is optional, so failures are ignored). The body stays in the page
+     * when folded (so forms still work from code) but is inert: not tabbable, not read out. */
+    const FOLD_DEFAULT_OPEN = { 'stock-ledger': true, debtors: true };   // everything else starts folded
+    let foldState = (() => { try { return JSON.parse(localStorage.getItem('gt-folds') || '{}') || {}; } catch (error) { return {}; } })();
+    const foldOpen = (id) => (id in foldState ? !!foldState[id] : !!FOLD_DEFAULT_OPEN[id]);
+    const FOLD_CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+    // `glance` and `body` are ready-made HTML (callers escape what they insert); title/eyebrow are plain text.
+    function foldTile({ id, title, eyebrow = '', glance = '', actions = '', body, inline = false }) {
+      const open = foldOpen(id);
+      const head = `<button type="button" class="fold-head" aria-expanded="${open}" aria-controls="fold-${id}">
+          <span class="grow">${eyebrow ? `<span class="eyebrow">${escapeHtml(eyebrow)}</span>` : ''}<span class="fold-title">${escapeHtml(title)}</span>${glance ? `<span class="fold-glance">${glance}</span>` : ''}</span>
+          <span class="fold-chev" aria-hidden="true">${FOLD_CHEV}</span></button>`;
+      const collapse = `<div class="fold-collapse" id="fold-${id}" ${open ? '' : 'inert'}><div class="fold-inner">${body}</div></div>`;
+      const cls = `fold${open ? ' fold-open' : ''}`;
+      return inline
+        ? `<div class="${cls} fold-inline section-gap" data-fold="${id}"><h3 class="fold-h">${head}</h3>${actions}${collapse}</div>`
+        : `<section class="card ${cls}" data-fold="${id}"><h2 class="fold-h">${head}</h2>${actions}${collapse}</section>`;
+    }
+    // One listener for every tile: the views are rebuilt on each render, #view itself never is.
+    $('#view').addEventListener('click', (event) => {
+      const head = event.target.closest('.fold-head');
+      const tile = head && head.closest('[data-fold]');
+      if (!tile) return;
+      const open = !tile.classList.contains('fold-open');
+      foldState[tile.dataset.fold] = open;
+      try { localStorage.setItem('gt-folds', JSON.stringify(foldState)); } catch (error) {}
+      tile.classList.toggle('fold-open', open);
+      head.setAttribute('aria-expanded', String(open));
+      tile.querySelector(':scope > .fold-collapse').toggleAttribute('inert', !open);
+    });
 
     function toast(message) {
       const box = $('#notice');
@@ -960,42 +1013,41 @@
 
     function renderStock() {
       const role = sync.session?.staff?.role;
+      const lowCount = products.filter(product => stockKind(product)).length;
+      const pieces = products.reduce((sum, product) => sum + Number(product.on_hand || 0), 0);
+      const ledgerGlance = `<b>${products.length}</b> items · <b>${pieces}</b> pieces${lowCount ? ` · <b>${lowCount}</b> low or sold out` : ''}`;
       $('#view').innerHTML = `
-        <section class="card">
-          <div class="card-head">
-            <div class="grow"><div class="eyebrow">Stock ledger</div><h2>What is on the shelf</h2></div>
-            <div class="row">
+        ${foldTile({ id: 'stock-ledger', eyebrow: 'Stock ledger', title: 'What is on the shelf', glance: ledgerGlance,
+          actions: `<div class="fold-actions"><div class="row">
               <button id="cash-out" class="btn ghost">Cash out</button>
               <button id="close-day" class="btn ghost">Close the day</button>
               ${shiftOpen
                 ? '<button id="close-shift" class="btn secondary">Close shift</button>'
                 : '<button id="open-shift" class="btn secondary">Open shift</button>'}
-            </div>
-          </div>
-          <div class="table-wrap stack-sm"><table><thead><tr><th>Item</th><th>Category</th><th class="t-num">On hand</th><th>Status</th>${role === 'owner' ? '<th class="t-num">Cost</th>' : ''}</tr></thead><tbody>
+            </div></div>`,
+          body: `<div class="table-wrap stack-sm"><table><thead><tr><th>Item</th><th>Category</th><th class="t-num">On hand</th><th>Status</th>${role === 'owner' ? '<th class="t-num">Cost</th>' : ''}</tr></thead><tbody>
           ${products.map(product => `<tr>
             <td data-label="Item"><span class="nm">${escapeHtml(product.name)}</span></td>
             <td data-label="Category">${escapeHtml(product.category)}</td>
             <td data-label="On hand" class="t-num">${product.on_hand}</td>
             <td data-label="Status">${statusPill(product)}</td>
             ${role === 'owner' ? `<td data-label="Cost" class="t-num">${money(product.avg_cost)}</td>` : ''}
-          </tr>`).join('')}</tbody></table></div>
-        </section>
-        ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Record stock movement</h2><div class="form-grid">
+          </tr>`).join('')}</tbody></table></div>` })}
+        ${role === 'owner' ? foldTile({ id: 'record-movement', eyebrow: 'Owner actions', title: 'Record stock movement', glance: 'A delivery in, or a write-off out', body: `<div class="form-grid">
           <label class="field"><span>Product</span><select id="movement-product">${products.map(p => `<option value="${p.product_id}">${escapeHtml(p.name)}</option>`).join('')}</select></label>
           <label class="field"><span>Movement</span><select id="movement-type"><option value="delivery">Delivery</option><option value="write_off">Write-off</option></select></label>
           <label class="field"><span>Quantity</span><input id="movement-qty" type="number" min="1" placeholder="0"></label>
           <label class="field"><span>Unit cost <span class="hint">delivery only</span></span><input id="movement-cost" type="number" min="0" placeholder="KES"></label>
-          <button id="record-movement" class="btn">Save movement</button></div></section>` : ''}
-        ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Add a new product</h2><div class="form-grid">
+          <button id="record-movement" class="btn">Save movement</button></div>` }) : ''}
+        ${role === 'owner' ? foldTile({ id: 'add-product', eyebrow: 'Owner actions', title: 'Add a new product', glance: 'Put a new item in the catalogue', body: `<div class="form-grid">
           <label class="field"><span>Name</span><input id="new-product-name" placeholder="e.g. Denim Jackets"></label>
           <label class="field"><span>Category</span><input id="new-product-category" placeholder="e.g. Jackets"></label>
           <label class="field"><span>Sell price</span><input id="new-product-price" type="number" min="0" step="0.01" placeholder="KES"></label>
           <label class="field"><span>Reorder level</span><input id="new-product-reorder" type="number" min="0" placeholder="0"></label>
           <label class="field"><span>Opening quantity <span class="hint">optional</span></span><input id="new-product-qty" type="number" min="0" placeholder="0"></label>
           <label class="field"><span>Unit cost <span class="hint">if adding stock</span></span><input id="new-product-cost" type="number" min="0" step="0.01" placeholder="KES"></label>
-          <button id="add-product" class="btn">Add product</button></div></section>` : ''}
-        ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Manage products</h2><div id="manage-products-wrap"><div class="skeleton"><i></i><i></i><i></i></div></div></section>` : ''}`;
+          <button id="add-product" class="btn">Add product</button></div>` }) : ''}
+        ${role === 'owner' ? foldTile({ id: 'manage-products', eyebrow: 'Owner actions', title: 'Manage products', glance: 'Rename, re-price, switch items on or off', body: `<div id="manage-products-wrap"><div class="skeleton"><i></i><i></i><i></i></div></div>` }) : ''}`;
       $('#cash-out').onclick = cashOutFlow;
       $('#close-day').onclick = closeDayFlow;
       if (shiftOpen) $('#close-shift').onclick = closeShift; else $('#open-shift').onclick = openShiftFromStock;
@@ -1131,8 +1183,9 @@
             <div class="stat ${netSavings < 0 ? 'is-neg' : 'is-pos'}"><span class="k">Net savings</span><span class="v">${money(netSavings)}</span></div>
           </div>
 
-          <h3 class="section-gap">Debtors</h3>
-          ${dashboard.debtors?.length ? `<div class="rows">${dashboard.debtors.map(row => `
+          ${foldTile({ id: 'debtors', inline: true, title: 'Debtors',
+            glance: dashboard.debtors?.length ? `<b>${dashboard.debtors.length}</b> owing · <b>${escapeHtml(money(totalOwed))}</b>` : 'No outstanding debts',
+            body: dashboard.debtors?.length ? `<div class="rows">${dashboard.debtors.map(row => `
             <div class="rowcard">
               <div class="rowcard-head">
                 <div>
@@ -1146,7 +1199,7 @@
                 <input type="text" inputmode="decimal" placeholder="Amount (KES)" aria-label="Amount received">
                 <button class="btn secondary" data-pay="${row.sale_id}" data-balance="${row.balance}">Record payment</button>
               </div>
-            </div>`).join('')}</div>` : '<div class="empty">No outstanding debts.</div>'}
+            </div>`).join('')}</div>` : '<div class="empty">No outstanding debts.</div>' })}
 
           <h3 class="section-gap">Unpaid bills</h3>
           ${dashboard.unpaid_bills?.length ? `<div class="rows">${dashboard.unpaid_bills.map(row => `
@@ -1158,11 +1211,11 @@
               <div class="row"><span class="amt">${money(row.amount)}</span><button class="btn ghost small" data-bill="${row.id}">Mark paid</button></div>
             </div>`).join('')}</div>` : '<div class="empty">No unpaid bills.</div>'}
         </section>
-        <section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Add a bill</h2><div class="form-grid">
+        ${foldTile({ id: 'add-bill', eyebrow: 'Owner actions', title: 'Add a bill', glance: 'Rent, WiFi or any bill you need to pay', body: `<div class="form-grid">
           <label class="field"><span>Bill name</span><input id="new-bill-name" placeholder="e.g. Rent"></label>
           <label class="field"><span>Amount (KES)</span><input id="new-bill-amount" type="text" inputmode="decimal" placeholder="0"></label>
           <label class="field"><span>Due date</span><input id="new-bill-due" type="date"></label>
-          <button id="add-bill" class="btn">Add bill</button></div></section>`;
+          <button id="add-bill" class="btn">Add bill</button></div>` })}`;
         $('#view').querySelectorAll('[data-pay]').forEach(button => button.onclick = () => {
           const row = button.closest('[data-pay-form]');
           recordDebtPayment(button.dataset.pay, row.querySelector('select').value, row.querySelector('input').value, Number(button.dataset.balance));
@@ -1616,14 +1669,15 @@
             <div class="stat is-warn"><span class="k">Unpaid bills</span><span class="v">${money(billsTotal)}</span></div>
           </div>
 
-          <h3 class="section-gap">Slow movers</h3>
-          ${dashboard.slow_movers?.length ? `<div class="table-wrap stack-sm"><table><thead><tr><th>Item</th><th class="t-num">On hand</th><th class="t-num">Days cover</th><th class="t-num">Cost held</th></tr></thead><tbody>
+          ${foldTile({ id: 'slow-movers', inline: true, title: 'Slow movers',
+            glance: dashboard.slow_movers?.length ? `<b>${dashboard.slow_movers.length}</b> items · <b>${escapeHtml(money(dashboard.capital_stuck))}</b> held` : 'No slow movers',
+            body: dashboard.slow_movers?.length ? `<div class="table-wrap stack-sm"><table><thead><tr><th>Item</th><th class="t-num">On hand</th><th class="t-num">Days cover</th><th class="t-num">Cost held</th></tr></thead><tbody>
           ${dashboard.slow_movers.map(row => `<tr>
             <td data-label="Item"><span class="nm">${escapeHtml(row.name)}</span></td>
             <td data-label="On hand" class="t-num">${row.on_hand}</td>
             <td data-label="Days cover" class="t-num">${row.days_of_cover ?? '∞'}</td>
             <td data-label="Cost held" class="t-num">${money(row.stock_value_cost)}</td>
-          </tr>`).join('')}</tbody></table></div>` : '<div class="empty">No slow movers.</div>'}
+          </tr>`).join('')}</tbody></table></div>` : '<div class="empty">No slow movers.</div>' })}
 
           <h3 class="section-gap">Monthly summary</h3>
           ${months.length ? `<div class="table-wrap stack-sm"><table><thead><tr><th>Month</th><th class="t-num">Sales</th><th class="t-num">Cost of goods</th><th class="t-num">Gross profit</th><th class="t-num">Bills</th><th class="t-num">Net savings</th><th class="t-num">Margin</th></tr></thead><tbody>
@@ -1667,11 +1721,11 @@
               </div></td></tr>`).join('')}
           </tbody></table></div>` : '<div class="empty">No attendants yet.</div>'}
         </section>
-        <section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Add an attendant</h2><div class="form-grid">
+        ${foldTile({ id: 'add-attendant', eyebrow: 'Owner actions', title: 'Add an attendant', glance: 'Give someone a login for the shop', body: `<div class="form-grid">
           <label class="field"><span>Name</span><input id="new-staff-name" placeholder="Full name"></label>
           <label class="field"><span>Phone</span><input id="new-staff-phone" inputmode="tel" placeholder="254700000000"></label>
           <label class="field"><span>Starting PIN</span><input id="new-staff-pin" inputmode="numeric" maxlength="6" placeholder="4 to 6 digits"></label>
-          <button id="add-staff" class="btn">Add attendant</button></div></section>`;
+          <button id="add-staff" class="btn">Add attendant</button></div>` })}`;
         $('#view').querySelectorAll('[data-edit]').forEach(button => button.onclick = () => editAttendant(button.dataset.edit, button.dataset.name, button.dataset.phone));
         $('#view').querySelectorAll('[data-reset]').forEach(button => button.onclick = () => resetAttendantPin(button.dataset.reset));
         $('#view').querySelectorAll('[data-toggle]').forEach(button => button.onclick = () => toggleAttendant(button.dataset.toggle, button.dataset.active !== 'true'));
