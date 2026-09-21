@@ -623,26 +623,40 @@ app.post('/day/count', { preHandler: [app.auth, app.ownerOnly] }, withErrors(asy
   });
 }));
 
-/* Owner reports (15_reports.sql). Everything is computed and gated by fn_report,
- * which is granted to gt_owner alone; NULL means the database refused the caller.
- * Quarter/half/year arrive later with the paywall, so they are refused here in plain words. */
-const REPORT_NOW   = ['day', 'week', 'month'];
-const REPORT_LATER = ['quarter', 'half', 'year'];
+/* Owner reports (15_reports.sql, 17_report_paywall.sql). Everything is computed and gated by
+ * fn_report, which is granted to gt_owner alone; NULL means the database refused the caller.
+ * Day, week and month are free. A quarter, half-year or year comes back as { locked: true, ... }
+ * unless the shop has a DAY PASS: one KES 100 M-Pesa payment, approved by the operator, opens every
+ * paid report until midnight (shop time) of the day it was approved.
+ * REPORT_PAY_TO is free text telling the owner where to send the money (e.g. "Till 123456,
+ * GentsThriftKe"); it lives in the environment so the operator can change it without a code change. */
+const REPORT_GRANULARITIES = ['day', 'week', 'month', 'quarter', 'half', 'year'];
 app.get('/reports', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const g = req.query?.granularity;
   const date = req.query?.date ?? null;
-  if (typeof g !== 'string' || ![...REPORT_NOW, ...REPORT_LATER].includes(g)) {
-    return reply.code(400).send({ error: 'Pick day, week or month' });
-  }
-  if (REPORT_LATER.includes(g)) {
-    return reply.code(400).send({ error: 'Quarter, half-year and year reports are not available yet' });
+  if (typeof g !== 'string' || !REPORT_GRANULARITIES.includes(g)) {
+    return reply.code(400).send({ error: 'Pick day, week, month, quarter, half-year or year' });
   }
   if (date !== null && !validDay(date)) return reply.code(400).send({ error: 'Enter the date as YYYY-MM-DD' });
   return await asStaff(req.staff, async c => {
     const { rows } = await c.query(`SELECT fn_report($1::text, $2::date) AS report`, [g, date]);
-    if (!rows[0]?.report) return reply.code(403).send({ error: 'Only the owner can do that' });
+    const report = rows[0]?.report;
+    if (!report) return reply.code(403).send({ error: 'Only the owner can do that' });
+    if (report.locked) report.pay = { instructions: process.env.REPORT_PAY_TO?.trim() || null };
     reply.header('Cache-Control', 'no-store');
-    return rows[0].report;
+    return report;
+  });
+}));
+
+app.post('/reports/purchase', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  const code = req.body?.mpesa_code;
+  if (typeof code !== 'string' || !/^[A-Za-z0-9]{10}$/.test(code.trim())) {
+    return reply.code(400).send({ error: 'Enter the 10-character M-Pesa code from your payment message' });
+  }
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(`SELECT sp_request_report($1::text) AS r`, [code]);
+    reply.code(201);
+    return rows[0].r;
   });
 }));
 

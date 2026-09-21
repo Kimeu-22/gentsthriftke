@@ -11,11 +11,13 @@
     "db:test:dayclose": "psql \"$DATABASE_URL\" -f 99_test_dayclose.sql",
     "db:test:reports": "psql \"$DATABASE_URL\" -f 99_test_reports.sql",
     "db:test:logo": "psql \"$DATABASE_URL\" -f 99_test_logo.sql",
+    "db:test:paywall": "psql \"$DATABASE_URL\" -f 99_test_paywall.sql",
     "start": "node --env-file=.env server.js",
     "dev": "node --env-file=.env --watch server.js",
     "test:api": "pwsh ./test-api.ps1",
     "import:excel": "node --env-file=.env import-excel.mjs",
-    "backfill:sales-entry": "node --env-file=.env backfill-sales-entry.mjs"
+    "backfill:sales-entry": "node --env-file=.env backfill-sales-entry.mjs",
+    "operator:reports": "node --env-file=.env operator-reports.mjs"
   },
   "engines": {
     "node": ">=20.6"

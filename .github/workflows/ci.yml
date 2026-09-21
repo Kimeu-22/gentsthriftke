@@ -53,6 +53,11 @@ jobs:
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_logo.sql 2>&1 | tee logo.out
           if grep -q "FAIL" logo.out; then echo "logo tests failed"; exit 1; fi
 
+      - name: Paid-report SQL tests (rolled back, fails on any FAIL line)
+        run: |
+          psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_paywall.sql 2>&1 | tee paywall.out
+          if grep -q "FAIL" paywall.out; then echo "paid-report tests failed"; exit 1; fi
+
       - name: Start server
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
@@ -68,4 +73,8 @@ jobs:
           done
 
       - name: Run smoke tests (PowerShell)
+        env:
+          # lets the smoke tests run operator-reports.mjs to approve/reject a payment, as the real operator would
+          ADMIN_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+          PGSSL: ''
         run: pwsh ./test-api.ps1 -Api 'http://127.0.0.1:3000'

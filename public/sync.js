@@ -385,6 +385,13 @@ export class SyncClient {
     return this.authRequest(`/reports${q}`);
   }
 
+  // Owner only, online only: send the M-Pesa code for the KES 100 day pass. Once the operator approves it,
+  // every quarter, half-year and year report is open until midnight (shop time) that day.
+  async requestReport(mpesaCode) {
+    this.requireOwnerOnline('Sending the payment code needs a connection');
+    return this.authRequest('/reports/purchase', { method: 'POST', body: JSON.stringify({ mpesa_code: mpesaCode }) });
+  }
+
   // Owner only, online only: enter or correct the count for a day (default: today).
   async ownerCountDay(date, countedCash) {
     this.requireOwnerOnline('Saving the count needs a connection');
