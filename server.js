@@ -549,6 +549,41 @@ app.get('/day/summary', { preHandler: [app.auth, app.ownerOnly] }, withErrors(as
   });
 }));
 
+/* Shop settings: report email, opening float, opening/closing time, trading days.
+ * Owners are read-only on the shop table, so a change goes through the
+ * owner-only function sp_update_shop_settings (12_shop_settings.sql), which
+ * validates again in the database. The checks here just give quick, plain errors. */
+const TIME_RE  = /^([01]\d|2[0-3]):[0-5]\d$/;
+const EMAIL_RE = /^[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]+$/;
+
+app.get('/shop/settings', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) =>
+  asStaff(req.staff, async c => {
+    const { rows } = await c.query(
+      `SELECT name, report_email, default_float, timezone, trading_days,
+              to_char(open_time,'HH24:MI') AS open_time, to_char(close_time,'HH24:MI') AS close_time
+         FROM shop WHERE id = current_shop()`);
+    reply.header('Cache-Control', 'no-store');
+    return rows[0];
+  })));
+
+app.put('/shop/settings', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  const b = req.body || {};
+  const email = b.report_email == null ? '' : String(b.report_email).trim();
+  const flt = Number(b.default_float);
+  const days = Array.isArray(b.trading_days) ? b.trading_days.map(Number) : [];
+  if (email && !EMAIL_RE.test(email)) return reply.code(400).send({ error: 'Enter one valid email address' });
+  if (!Number.isFinite(flt) || flt < 0) return reply.code(400).send({ error: 'The opening float must be 0 or more' });
+  if (!TIME_RE.test(b.open_time || '') || !TIME_RE.test(b.close_time || '') || b.close_time <= b.open_time) {
+    return reply.code(400).send({ error: 'Closing time must be after opening time' });
+  }
+  if (!days.length || days.some(d => !Number.isInteger(d) || d < 1 || d > 7)) {
+    return reply.code(400).send({ error: 'Pick at least one trading day' });
+  }
+  return asStaff(req.staff, async c => (await c.query(
+    `SELECT sp_update_shop_settings($1,$2,$3::time,$4::time,$5::int[]) AS s`,
+    [email || null, flt, b.open_time, b.close_time, days])).rows[0].s);
+}));
+
 app.post('/sales/:id/void', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const reason = (req.body?.reason || '').trim();
   if (!reason) return reply.code(400).send({ error: 'Say why it is being voided' });

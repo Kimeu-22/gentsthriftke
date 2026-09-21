@@ -38,6 +38,11 @@ jobs:
           PGSSL: ''
         run: node migrate.mjs --reset
 
+      - name: Day-close SQL tests (rolled back, fails on any FAIL line)
+        run: |
+          psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_dayclose.sql 2>&1 | tee dayclose.out
+          if grep -q "FAIL" dayclose.out; then echo "day-close tests failed"; exit 1; fi
+
       - name: Start server
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
