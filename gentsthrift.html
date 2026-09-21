@@ -945,6 +945,7 @@
             <div class="grow"><div class="eyebrow">Stock ledger</div><h2>What is on the shelf</h2></div>
             <div class="row">
               <button id="cash-out" class="btn ghost">Cash out</button>
+              <button id="close-day" class="btn ghost">Close the day</button>
               ${shiftOpen
                 ? '<button id="close-shift" class="btn secondary">Close shift</button>'
                 : '<button id="open-shift" class="btn secondary">Open shift</button>'}
@@ -975,6 +976,7 @@
           <button id="add-product" class="btn">Add product</button></div></section>` : ''}
         ${role === 'owner' ? `<section class="card section-gap"><div class="eyebrow">Owner actions</div><h2>Manage products</h2><div id="manage-products-wrap"><div class="skeleton"><i></i><i></i><i></i></div></div></section>` : ''}`;
       $('#cash-out').onclick = cashOutFlow;
+      $('#close-day').onclick = closeDayFlow;
       if (shiftOpen) $('#close-shift').onclick = closeShift; else $('#open-shift').onclick = openShiftFromStock;
       if (role === 'owner') $('#record-movement').onclick = recordMovement;
       if (role === 'owner') $('#add-product').onclick = addNewProduct;
@@ -1043,6 +1045,18 @@
       await sync.queue(operation);
       toast(`${type === 'delivery' ? 'Delivery' : 'Write-off'} queued.`);
       renderStock();
+    }
+
+    // The evening count of the till. Anyone can do it; nothing else is shown back, so an
+    // attendant is never told the expected cash. Once per day; the owner can correct it.
+    async function closeDayFlow() {
+      const counted = await askForAmount('Count ALL the cash in the till and enter it. You can only do this once today. You will not be shown any other figures.', 'Counted cash (KES)');
+      if (counted === null) return;
+      if (counted === '' || !Number.isFinite(Number(counted)) || Number(counted) < 0) return toast('Enter the cash you counted.');
+      try {
+        await sync.recordDayCount(counted);
+        toast(navigator.onLine ? 'Recorded, thank you.' : 'Saved on this phone. It will sync when you are online.');
+      } catch (error) { toast(error.message); }
     }
 
     async function cashOutFlow() {
@@ -1168,6 +1182,7 @@
         `Voids: ${s.voids.count} (KES ${plain(s.voids.value)})`,
         `Cash out: KES ${plain(s.cash.cash_out)}`,
         `Expected cash: KES ${plain(s.cash.expected)} (float ${plain(s.cash.opening_float)} + cash in ${plain(Number(s.cash.cash_in) + Number(s.cash.voided_cash_in))} - cash out ${plain(s.cash.cash_out)})`,
+        s.count ? `Counted: KES ${plain(s.count.counted_cash)} (variance ${Number(s.count.variance) > 0 ? '+' : ''}${plain(s.count.variance)})` : 'Cash not counted yet',
       ].join('\n');
     }
 
@@ -1213,7 +1228,7 @@
       const pending = queued
         ? `<p class="dnote warn">${escapeHtml(plural(queued, 'change', 'changes'))} on this phone ${queued === 1 ? 'is' : 'are'} still waiting to sync, so these figures may be incomplete.</p>`
         : '';
-      if (!s.sales.count && !mi.all.total && !s.voids.count && !cash.cash_out_count) {
+      if (!s.sales.count && !mi.all.total && !s.voids.count && !cash.cash_out_count && !s.count) {
         paint(`<div class="empty">No sales or payments recorded for ${escapeHtml(dayLabel(s.date))}.</div>${pending}`);
         return;
       }
@@ -1244,11 +1259,15 @@
         <h3 class="section-gap">Cash drawer</h3>
         ${line('Opening float', money(cash.opening_float))}${line('Cash received', money(cash.cash_in))}${line('Expected cash', money(cash.expected))}
         ${cash.cash_out_count ? line('Cash out', `− ${money(cash.cash_out)}`) : ''}
-        <p class="dnote">Expected cash = the shop's default float + cash received (including cash on sales voided later) − cash out. The counted drawer is not recorded yet.</p>
+        ${s.count ? `${line('Counted cash', money(s.count.counted_cash))}${line('Counted by', `${s.count.counted_by_name || ''} · ${dayTime(s.count.counted_at)}`)}
+          <div class="dline"><span class="l">Variance (counted − expected)</span><b class="${Number(s.count.variance) < 0 ? 't-neg' : Number(s.count.variance) > 0 ? 't-pos' : ''}">${escapeHtml(money(s.count.variance))}</b></div>`
+          : '<p class="dnote">Cash not counted yet.</p>'}
+        <p class="dnote">Expected cash = the shop's default float + cash received (including cash on sales voided later) − cash out.</p>
+        <div class="dactions"><button type="button" id="owner-count" class="btn ghost small">${s.count ? 'Correct the count' : 'Enter the count'}</button></div>
 
         <h3 class="section-gap">Cash out · ${escapeHtml(plural(dayOuts.rows.length, 'entry', 'entries'))}</h3>
         ${dayOuts.rows.length ? dayOuts.rows.map(row => line(
-          [REASON_LABELS[row.reason] || row.reason, row.staff_name, dayTime(row.occurred_at), row.note].filter(Boolean).join(' · '),
+          [REASON_LABELS[row.reason] || row.reason, row.staff_name, dayTime(row.occurred_at), row.note, row.after_count ? 'recorded after the count' : ''].filter(Boolean).join(' · '),
           money(row.amount))).join('') : '<div class="empty">No cash taken out.</div>'}
 
         <h3 class="section-gap">Sales · ${escapeHtml(plural(daySales.rows.length, 'sale', 'sales'))}</h3>
@@ -1270,8 +1289,23 @@
           </div>`).join('')}</div>` : '<div class="empty">No sales.</div>'}
         ${pending}
         <div class="dactions"><a class="btn secondary" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text=${encodeURIComponent(daySummaryText(s))}">Share on WhatsApp</a></div>`);
+      $('#owner-count').onclick = () => ownerCountFlow(s.date);
       card.querySelectorAll('[data-void]').forEach(button => button.onclick = () =>
         voidSaleFlow(button.dataset.void, Number(button.dataset.cash || 0)));
+    }
+
+    // Owner only: enter or correct the count for the day on screen. A correction is audited.
+    async function ownerCountFlow(date) {
+      const typed = await askForAmount(`Count ALL the cash in the till for ${dayLabel(date)} and enter it.`, 'Counted cash (KES)');
+      if (typed === null) return;
+      if (typed === '' || !Number.isFinite(Number(typed)) || Number(typed) < 0) return toast('Enter the cash you counted.');
+      try {
+        await sync.ownerCountDay(date, Number(typed));
+        toast('Count saved.');
+      } catch (error) {
+        if (!(error instanceof AuthExpiredError)) toast(error.message);
+      }
+      renderDayCard();
     }
 
     const REASON_LABELS = { bank_drop: 'Bank drop', supplier: 'Supplier', bill: 'Bill', other: 'Other', refund: 'Refund' };

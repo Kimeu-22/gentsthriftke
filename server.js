@@ -431,6 +431,11 @@ app.post('/sync', { preHandler: [app.auth] }, async (req, reply) => {
               [op.client_uuid, op.amount, op.reason, op.note || null, op.occurred_at || null]);
             return { cash_out_id: rows[0].id };
           }
+          case 'day_count': {         // the evening count of the till, by whoever closes the day
+            await c.query(`SELECT sp_record_day_count($1,$2,COALESCE($3::timestamptz, now()))`,
+              [op.client_uuid, op.counted_cash, op.occurred_at || null]);
+            return { recorded: true };   // nothing else is ever returned: no expected cash, no variance
+          }
           default:
             throw Object.assign(new Error(`Unknown operation "${op.type}"`), { code: '23514' });
         }
@@ -588,14 +593,33 @@ app.get('/day/cash-out', { preHandler: [app.auth, app.ownerOnly] }, withErrors(a
   return await asStaff(req.staff, async c => {
     const { rows } = await c.query(
       `${DAY_WINDOW}
-       SELECT c.id, c.amount, c.reason, c.note, c.sale_id, c.occurred_at, c.created_at, st.name AS staff_name
-         FROM d, cash_out c
+       SELECT c.id, c.amount, c.reason, c.note, c.sale_id, c.occurred_at, c.created_at, st.name AS staff_name,
+              -- entered after that day's count was taken: the owner should look twice at these
+              COALESCE(c.created_at > sdy.counted_at, false) AS after_count
+         FROM d CROSS JOIN cash_out c
          JOIN staff st ON st.id = c.staff_id
+         LEFT JOIN shop_day sdy ON sdy.shop_id = c.shop_id AND sdy.day = (c.occurred_at AT TIME ZONE d.tz)::date
         WHERE c.occurred_at >= d.day::timestamp AT TIME ZONE d.tz
           AND c.occurred_at <  (d.day + 1)::timestamp AT TIME ZONE d.tz
         ORDER BY c.occurred_at DESC`, [date]);
     reply.header('Cache-Control', 'no-store');
     return { rows };
+  });
+}));
+
+/* The owner enters or corrects the count for a day (attendants count through the
+ * /sync day_count op instead, once per day, and are told nothing back). A
+ * correction is audited in the database. */
+app.post('/day/count', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  const date = req.body?.date ?? null;
+  if (date !== null && !validDay(date)) return reply.code(400).send({ error: 'Enter the date as YYYY-MM-DD' });
+  const counted = Number(req.body?.counted_cash);
+  if (req.body?.counted_cash === '' || req.body?.counted_cash == null || !Number.isFinite(counted) || counted < 0) {
+    return reply.code(400).send({ error: 'Enter the cash you counted' });
+  }
+  return await asStaff(req.staff, async c => {
+    await c.query(`SELECT sp_record_day_count(gen_random_uuid(), $1, now(), $2::date)`, [counted, date]);
+    return { recorded: true };
   });
 }));
 
