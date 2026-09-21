@@ -296,6 +296,17 @@
     .rp-chart .bar.zero { fill: var(--line); }
     .rp-actions { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; margin-top: var(--s4); }
     .rp-actions .hint { color: var(--muted); font-size: 12.5px; flex: 1 1 200px; }
+    .rp-seg-label { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s2); flex-wrap: wrap; margin: var(--s4) 0 var(--s2); font-size: 12.5px; font-weight: 700; color: var(--muted); letter-spacing: .02em; }
+    .rp-seg-label b { color: var(--brass); font-weight: 750; }
+    .rp-seg button svg { width: 13px; height: 13px; margin-right: 5px; vertical-align: -2px; }
+    .rp-lockmark { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--brass-bg); color: var(--brass); margin-bottom: var(--s3); }
+    .rp-lockmark svg { width: 22px; height: 22px; }
+    .rp-steps { list-style: none; counter-reset: step; padding: 0; margin: var(--s4) 0 0; display: grid; gap: var(--s4); }
+    .rp-steps li { counter-increment: step; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: var(--s3); align-items: start; }
+    .rp-steps li::before { content: counter(step); width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--mint); color: var(--green-ink); font-weight: 750; font-size: 13.5px; }
+    .rp-pay { display: block; margin-top: 2px; font-size: 18px; font-weight: 750; letter-spacing: .01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .rp-code-row { display: flex; gap: var(--s2); flex-wrap: wrap; margin-top: var(--s2); }
+    .rp-code-row input { flex: 1 1 170px; min-width: 0; text-transform: uppercase; letter-spacing: .14em; font-weight: 700; font-variant-numeric: tabular-nums; }
     .rp-note { margin: var(--s3) 0 0; padding: var(--s3); border-radius: var(--r-md); background: var(--surface2); border: 1px solid var(--line-soft); color: var(--ink-soft); font-size: 13px; }
     .rp-note.warn { border-color: var(--warn); }
 
@@ -715,6 +726,7 @@
       stock: '<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5Z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/>',
       money: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 10v4M18 10v4"/>',
       dashboard: '<path d="M4 20V10M10 20V4M16 20v-6M22 20H2"/>',
+      lock: '<rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
       reports: '<path d="M6 3h8.5L19 7.5V21H6Z"/><path d="M14 3v5h5M9.5 17v-3M12.5 17v-6M15.5 17v-4"/>',
       team: '<circle cx="9" cy="8" r="3.2"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5.2A3.2 3.2 0 0 1 16 11M18 20a6.4 6.4 0 0 0-2.2-4.8"/>',
     };
@@ -1851,7 +1863,10 @@
     let reportLast = null;                            // the report on screen; the arrows step from it
     let reportSeq = 0;                                // drops answers to requests the owner has already moved on from
     const REPORT_KINDS = [['day', 'Today'], ['week', 'This week'], ['month', 'This month']];
-    const REPORT_VS = { day: 'yesterday', week: 'last week', month: 'last month' };
+    const PAID_KINDS = [['quarter', 'Quarter'], ['half', 'Half-year'], ['year', 'Year']];   // need the KES 100 day pass
+    const LONG_KINDS = PAID_KINDS.map(([kind]) => kind);
+    let paidOpen = null;                              // null = not known yet, true/false once a paid report has been asked for
+    const REPORT_VS = { day: 'yesterday', week: 'last week', month: 'last month', quarter: 'last quarter', half: 'last half-year', year: 'last year' };
     const REASON_TEXT = { delivery: 'New stock delivered', sale: 'Sold', sale_void: 'Sale voided, back on shelf', return: 'Returned by customer', write_off: 'Written off', count_adjust: 'Stock count correction', opening_balance: 'Opening balance' };
     const zoneToday = (tz) => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'Africa/Nairobi' }).format(new Date()); } catch (error) { return new Date().toISOString().slice(0, 10); } };
     const utcDay = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
@@ -1868,6 +1883,10 @@
       const { from, to } = r.period;
       if (r.granularity === 'day') return dayText(from, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
       if (r.granularity === 'month') return dayText(from, { month: 'long', year: 'numeric' });
+      const year = from.slice(0, 4), monthOf = (iso) => dayText(iso, { month: 'short' });
+      if (r.granularity === 'quarter') return `Q${Math.floor((Number(from.slice(5, 7)) - 1) / 3) + 1} ${year} (${monthOf(from)} – ${monthOf(to)})`;
+      if (r.granularity === 'half') return `${Number(from.slice(5, 7)) <= 6 ? 'First' : 'Second'} half ${year} (${monthOf(from)} – ${monthOf(to)})`;
+      if (r.granularity === 'year') return year;
       return from.slice(0, 7) === to.slice(0, 7)
         ? `${dayText(from, { day: 'numeric' })} – ${dayText(to, { day: 'numeric', month: 'long', year: 'numeric' })}`
         : `${dayText(from, { day: 'numeric', month: 'short' })} – ${dayText(to, { day: 'numeric', month: 'short', year: 'numeric' })}`;
@@ -1885,26 +1904,50 @@
       const shown = r.partial ? r.elapsed_days : len;
       const byDate = new Map((r.daily || []).map(row => [row.date, Number(row.total)]));
       const days = Array.from({ length: shown }, (_, i) => { const date = addIsoDays(r.period.from, i); return { date, total: byDate.get(date) || 0 }; });
-      const peak = Math.max(...days.map(day => day.total));
+      // one bar per day, or (for the long reports) one per week (quarter) or per month (half-year, year)
+      let items, noun;
+      if (LONG_KINDS.includes(r.granularity)) {
+        const perWeek = r.granularity === 'quarter';
+        noun = perWeek ? 'week' : 'month';
+        const groups = new Map();
+        for (const day of days) {
+          const key = perWeek ? addIsoDays(day.date, -((utcDay(day.date).getUTCDay() + 6) % 7)) : day.date.slice(0, 7);
+          const g = groups.get(key) || { key, total: 0 };
+          g.total += day.total; groups.set(key, g);
+        }
+        items = [...groups.values()].map((g, i) => perWeek
+          ? { total: g.total, label: `${Number(g.key.slice(8))} ${dayText(g.key, { month: 'short' })}`, showLabel: i % 2 === 0,
+              tip: `Week of ${dayText(g.key, { day: 'numeric', month: 'short' })}`, best: `the week starting Monday ${dayText(g.key, { day: 'numeric', month: 'long' })}` }
+          : { total: g.total, label: dayText(`${g.key}-01`, { month: 'short' }), showLabel: true,
+              tip: dayText(`${g.key}-01`, { month: 'long', year: 'numeric' }), best: dayText(`${g.key}-01`, { month: 'long' }) });
+      } else {
+        noun = 'day';
+        items = days.map(day => {
+          const dom = Number(day.date.slice(8));
+          return { total: day.total, label: r.granularity === 'week' ? dayText(day.date, { weekday: 'short' }) : String(dom),
+            showLabel: r.granularity === 'week' || dom === 1 || dom % 5 === 0,
+            tip: dayText(day.date, { weekday: 'short', day: 'numeric', month: 'short' }), best: dayText(day.date, { weekday: 'long', day: 'numeric', month: 'long' }) };
+        });
+      }
+      const peak = Math.max(...items.map(item => item.total));
       const top = niceMax(peak);
       const W = 340, H = 176, L = 40, R = 6, T = 8, B = 24, pw = W - L - R, ph = H - T - B;
-      const step = pw / days.length, bw = Math.min(step * 0.7, 34);
+      const step = pw / items.length, bw = Math.min(step * 0.7, 34);
       const y = (v) => T + ph - (v / top) * ph;
       const grid = [0, top / 2, top].map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 5}" y="${y(v) + 3.5}" text-anchor="end">${axisLabel(v)}</text>`).join('');
-      const bars = days.map((day, i) => {
-        const x = L + i * step + (step - bw) / 2, h = (day.total / top) * ph;
-        const label = r.granularity === 'week' ? dayText(day.date, { weekday: 'short' }) : String(Number(day.date.slice(8)));
-        const showLabel = r.granularity === 'week' || Number(day.date.slice(8)) === 1 || Number(day.date.slice(8)) % 5 === 0;
-        return `<rect class="bar ${day.total ? '' : 'zero'}" x="${x.toFixed(1)}" y="${(day.total ? y(day.total) : T + ph - 1.5).toFixed(1)}" width="${bw.toFixed(1)}" height="${(day.total ? h : 1.5).toFixed(1)}" rx="2"><title>${escapeHtml(dayText(day.date, { weekday: 'short', day: 'numeric', month: 'short' }))}: ${escapeHtml(money(day.total))}</title></rect>`
-          + (showLabel ? `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle">${label}</text>` : '');
+      const bars = items.map((item, i) => {
+        const x = L + i * step + (step - bw) / 2, h = (item.total / top) * ph;
+        return `<rect class="bar ${item.total ? '' : 'zero'}" x="${x.toFixed(1)}" y="${(item.total ? y(item.total) : T + ph - 1.5).toFixed(1)}" width="${bw.toFixed(1)}" height="${(item.total ? h : 1.5).toFixed(1)}" rx="2"><title>${escapeHtml(item.tip)}: ${escapeHtml(money(item.total))}</title></rect>`
+          + (item.showLabel ? `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle">${escapeHtml(item.label)}</text>` : '');
       }).join('');
-      const best = days.reduce((a, b) => (b.total > a.total ? b : a), days[0]);
-      const bestText = best.total > 0 ? `Best day: ${dayText(best.date, { weekday: 'long', day: 'numeric', month: 'long' })} with ${money(best.total)}.` : 'No sales in this period.';
-      return `<div class="rp-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sales for each day in KES. ${escapeHtml(bestText)}">${grid}${bars}</svg></div><p class="sub" style="margin:var(--s2) 0 0;color:var(--muted);font-size:13px">${escapeHtml(bestText)}</p>`;
+      const best = items.reduce((a, b) => (b.total > a.total ? b : a), items[0]);
+      const bestText = best.total > 0 ? `Best ${noun}: ${best.best} with ${money(best.total)}.` : 'No sales in this period.';
+      return { noun, html: `<div class="rp-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sales for each ${noun} in KES. ${escapeHtml(bestText)}">${grid}${bars}</svg></div><p class="sub" style="margin:var(--s2) 0 0;color:var(--muted);font-size:13px">${escapeHtml(bestText)}</p>` };
     }
 
     function reportHtml(r, logoUri) {
       const vs = (r.partial ? 'the same days ' : '') + REPORT_VS[r.granularity];
+      const chart = r.granularity === 'day' ? null : reportChart(r);
       const len = Math.round((utcDay(r.period.to) - utcDay(r.period.from)) / 86400000) + 1;
       const c = r.change || {};
       const netCls = Number(r.profit.net_savings) < 0 ? 'is-neg' : 'is-pos';
@@ -1926,7 +1969,8 @@
             <div class="sub">${r.partial ? `So far: ${r.elapsed_days} of ${len} days` : (r.granularity === 'day' ? 'Full day' : `${len} days`)}${r.sales.count ? '' : ' · No sales recorded'}</div>
           </div></div>
           <div class="rp-actions no-print"><button type="button" id="rp-print" class="btn small">Download as PDF</button>
-            <span class="hint">Opens the print window. Choose “Save as PDF” as the printer.</span></div></section>
+            <span class="hint">Opens the print window. Choose “Save as PDF” as the printer.</span></div>
+          ${r.pass_valid_on ? `<p class="rp-note no-print" id="rp-pass">Day pass: quarter, half-year and year reports are open until midnight tonight.</p>` : ''}</section>
 
         <section class="card"><div class="stat-grid">
           ${stat('is-key', 'Sales', escapeHtml(money(r.sales.total)), changeChip(c.sales_total, vs))}
@@ -1938,7 +1982,7 @@
         </div>
         <p class="sub" style="margin:var(--s3) 0 0;color:var(--muted);font-size:12.5px">${r.sales.count} sale${r.sales.count === 1 ? '' : 's'} in this period. Net savings = gross profit minus this period’s bills.</p></section>
 
-        ${r.granularity === 'day' ? '' : `<section class="card"><h3>Sales each day</h3>${reportChart(r)}</section>`}
+        ${chart ? `<section class="card"><h3>Sales each ${chart.noun}</h3>${chart.html}</section>` : ''}
 
         <div class="rp-cols">
           <section class="card"><h3>How customers paid</h3>
@@ -1990,6 +2034,50 @@
         <p class="rp-print-foot">Prepared ${escapeHtml(new Date().toLocaleString('en-GB', { timeZone: r.period.timezone || 'Africa/Nairobi', dateStyle: 'medium', timeStyle: 'short' }))}</p>`;
     }
 
+    // A quarter / half-year / year without today's KES 100 day pass: a teaser, the payment steps, and the
+    // state of the owner's latest payment (waiting, rejected with the operator's note, or an earlier pass that ended).
+    function lockedHtml(r, logoUri) {
+      const len = Math.round((utcDay(r.period.to) - utcDay(r.period.from)) / 86400000) + 1;
+      const word = { quarter: 'quarter', half: 'half-year', year: 'year' }[r.granularity];
+      const pur = r.purchase;
+      const payTo = r.pay?.instructions || '';
+      const payNumber = (payTo.match(/\d[\d ]{7,}\d/) || [''])[0].replace(/\s/g, '');
+      const waiting = pur?.status === 'pending';
+      const stateNote = pur?.status === 'rejected'
+        ? `<p class="rp-note warn" id="rp-state">Your last payment (code ${escapeHtml(pur.mpesa_code)}) was not approved${pur.note ? `: ${escapeHtml(pur.note)}` : '.'} Send a new code below.</p>`
+        : pur?.status === 'expired'
+          ? `<p class="rp-note" id="rp-state">Your day pass for ${escapeHtml(dayText(pur.valid_on, { day: 'numeric', month: 'long', year: 'numeric' }))} has ended. A new payment opens the reports for today.</p>`
+          : '';
+      const steps = `<ol class="rp-steps">
+          <li><div>Send <b>KES ${escapeHtml(String(Number(r.price)))}</b> by M-Pesa to
+            ${payTo ? `<span class="rp-pay" id="rp-payto">${escapeHtml(payTo)}</span>${payNumber ? `<button type="button" id="rp-copy" class="btn ghost small" style="margin-top:var(--s2)">Copy number</button>` : ''}`
+                    : `<span class="rp-note warn" id="rp-nopay">Payment details are not set up yet. Ask the app operator.</span>`}</div></li>
+          <li><div>M-Pesa texts you a 10-character code, like <b>SGH7X2K9LM</b>. Type it here.
+            <form id="rp-form" class="rp-code-row" autocomplete="off">
+              <input id="rp-code" maxlength="24" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="M-Pesa code" aria-label="M-Pesa code">
+              <button type="submit" id="rp-send" class="btn small">Send code</button>
+            </form></div></li>
+          <li><div>The operator checks your payment and approves it. This report then opens, and so do all the other quarter, half-year and year reports until midnight.</div></li>
+        </ol>`;
+      return `
+        <section class="card"><div class="rp-head">
+          ${logoUri ? `<img class="rp-logo" src="${logoUri}" alt="">` : ''}
+          <div class="grow"><div class="shopname">${escapeHtml(r.shop.name || '')}</div>
+            <h2>${escapeHtml(reportTitle(r))}</h2>
+            <div class="sub">${r.partial ? `So far: ${r.elapsed_days} of ${len} days` : `${len} days`} · ${r.sales_count} sale${r.sales_count === 1 ? '' : 's'} in this ${word}</div>
+          </div></div></section>
+        <section class="card rp-lock" id="rp-lock">
+          <div class="rp-lockmark" aria-hidden="true">${icon('lock')}</div>
+          <h3>This report needs a day pass</h3>
+          <p>Quarter, half-year and year reports cost <b>KES ${escapeHtml(String(Number(r.price)))}</b> for a day pass. Pay once and <b>all of them</b>, for any period, are open until midnight tonight. Today, this week and each month stay free.</p>
+          ${stateNote}
+          ${waiting
+            ? `<p class="rp-note" id="rp-waiting">Your payment (code <b>${escapeHtml(pur.mpesa_code)}</b>) is waiting for the operator to approve it. This page opens the report as soon as it is approved.</p>
+               <div class="rp-actions"><button type="button" id="rp-check" class="btn small">Check again</button></div>`
+            : steps}
+        </section>`;
+    }
+
     // Any print (our button or the browser's own Ctrl+P) is done in the light colours, and a report is
     // named after the shop and period so the saved PDF is easy to find.
     let printRestore = null;
@@ -2008,27 +2096,32 @@
     });
 
     async function renderReports() {
-      const kindBtn = ([kind, label]) => `<button type="button" data-rk="${kind}" aria-pressed="${reportPick.kind === kind}">${label}</button>`;
+      const kindBtn = ([kind, label], locked = false) => `<button type="button" data-rk="${kind}" aria-pressed="${reportPick.kind === kind}">${locked ? icon('lock') : ''}${label}</button>`;
       $('#view').innerHTML = `<section class="card no-print"><div class="eyebrow">Owner only</div><h2>Reports</h2>
-        <div class="rp-seg stack-sm" role="group" aria-label="Report period">${REPORT_KINDS.map(kindBtn).join('')}</div>
+        <div class="rp-seg stack-sm" role="group" aria-label="Report period">${REPORT_KINDS.map(k => kindBtn(k)).join('')}</div>
+        <div class="rp-seg-label"><span>Longer reports</span><b>KES 100 day pass</b></div>
+        <div class="rp-seg" role="group" aria-label="Longer report period">${PAID_KINDS.map(k => kindBtn(k, paidOpen !== true)).join('')}</div>
         <div class="rp-nav">
           <button type="button" id="rp-earlier" class="btn ghost small" disabled>‹ Earlier</button>
           <button type="button" id="rp-later" class="btn ghost small" disabled>Later ›</button>
           <span class="grow"></span>
           <label for="rp-month">Another month <input id="rp-month" type="month" min="2020-01" max="${escapeHtml(zoneToday().slice(0, 7))}"></label>
         </div>
-        <p class="rp-later">Quarter, half-year and year reports are coming soon.</p>
       </section><div id="report-body" class="rp-body">${skeleton()}</div>`;
       document.querySelectorAll('[data-rk]').forEach(button => button.onclick = () => {
         reportPick = { kind: button.dataset.rk, date: null };
         renderReports();
       });
-      $('#rp-earlier').onclick = () => { if (reportLast) { reportPick = { kind: reportPick.kind, date: reportLast.period.prev_from }; renderReports(); } };
+      $('#rp-earlier').onclick = () => { if (reportLast) { reportPick = { kind: reportPick.kind, date: addIsoDays(reportLast.period.from, -1) }; renderReports(); } };
       $('#rp-later').onclick = () => {
         if (!reportLast) return;
         const next = addIsoDays(reportLast.period.to, 1);
+        const y = Number(next.slice(0, 4)), m = Number(next.slice(5, 7));
         const nextEnd = reportPick.kind === 'day' ? next : reportPick.kind === 'week' ? addIsoDays(next, 6)
-          : new Date(Date.UTC(Number(next.slice(0, 4)), Number(next.slice(5, 7)), 0)).toISOString().slice(0, 10);
+          : reportPick.kind === 'month' ? new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)
+          : reportPick.kind === 'quarter' ? new Date(Date.UTC(y, Math.floor((m - 1) / 3) * 3 + 3, 0)).toISOString().slice(0, 10)
+          : reportPick.kind === 'half' ? new Date(Date.UTC(y, m <= 6 ? 6 : 12, 0)).toISOString().slice(0, 10)
+          : `${y}-12-31`;
         reportPick = { kind: reportPick.kind, date: nextEnd >= zoneToday(reportLast.period.timezone) ? null : next };
         renderReports();
       };
@@ -2043,14 +2136,41 @@
         const report = await sync.reports(reportPick.kind, reportPick.date);
         if (mine !== reportSeq || currentTab !== 'reports') return;
         reportLast = report;
+        if (LONG_KINDS.includes(report.granularity)) {
+          const before = paidOpen;
+          paidOpen = !report.locked;
+          if (before !== paidOpen) document.querySelectorAll('.rp-seg[aria-label="Longer report period"] button').forEach(b => { const has = b.querySelector('svg'); if (paidOpen && has) has.remove(); else if (!paidOpen && !has) b.insertAdjacentHTML('afterbegin', icon('lock')); });
+        }
         let logoUri = null;
         if (report.shop?.has_logo) {
           logoUri = cachedLogoUri();
           if (!logoUri) { try { const logo = await sync.shopLogo(); logoUri = LOGO_URI_RE.test(logo.data_uri || '') ? logo.data_uri : null; } catch (error) {} }
         }
         if (mine !== reportSeq || currentTab !== 'reports') return;
-        $('#report-body').innerHTML = reportHtml(report, logoUri);
-        $('#rp-print').onclick = () => window.print();
+        if (report.locked) {
+          $('#report-body').innerHTML = lockedHtml(report, logoUri);
+          const form = $('#rp-form');
+          if (form) form.onsubmit = async (event) => {
+            event.preventDefault();
+            const code = $('#rp-code').value.trim().toUpperCase();
+            if (!/^[A-Z0-9]{10}$/.test(code)) return toast('Enter the 10-character code from the M-Pesa message.');
+            $('#rp-send').disabled = true;
+            try {
+              await sync.requestReport(code);
+              toast('Code sent. The report opens once the operator approves it.');
+              renderReports();
+            } catch (error) { toast(error.message); const send = $('#rp-send'); if (send) send.disabled = false; }
+          };
+          const check = $('#rp-check'); if (check) check.onclick = renderReports;
+          const copy = $('#rp-copy');
+          if (copy) copy.onclick = async () => {
+            const number = ($('#rp-payto').textContent.match(/\d[\d ]{7,}\d/) || [''])[0].replace(/\s/g, '');
+            try { await navigator.clipboard.writeText(number); toast('Number copied.'); } catch (error) { toast('Could not copy. Touch and hold the number to copy it.'); }
+          };
+        } else {
+          $('#report-body').innerHTML = reportHtml(report, logoUri);
+          $('#rp-print').onclick = () => window.print();
+        }
         const atNow = report.period.to >= zoneToday(report.period.timezone);
         $('#rp-earlier').disabled = false;
         $('#rp-later').disabled = atNow;
@@ -2061,6 +2181,11 @@
         $('#rp-retry').onclick = renderReports;
       }
     }
+
+    // Coming back to the app while a payment is waiting: look again, the operator may have approved it.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && currentTab === 'reports' && reportLast?.locked && reportLast.purchase?.status === 'pending') renderReports();
+    });
 
     async function renderTeam() {
       $('#view').innerHTML = skeleton();
