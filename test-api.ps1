@@ -460,6 +460,49 @@ foreach ($bad in @('not-a-date', '2026-02-30', '2026-13-01', '')) {
 $noTok = Invoke-Api -Method GET -Uri "$Api/day/summary"
 Add-Check -Label 'day summary needs a token' -Expected 401 -Actual $noTok.StatusCode
 
+Write-Host ''
+Write-Host '=== shop settings ==='
+$ownerH = @{ Authorization = "Bearer $ownerToken" }
+$attH   = @{ Authorization = "Bearer $attToken" }
+$attGet = Invoke-Api -Method GET -Uri "$Api/shop/settings" -Headers $attH
+Add-Check -Label 'attendant is refused GET /shop/settings' -Expected 403 -Actual $attGet.StatusCode
+$attPut = Invoke-Api -Method PUT -Uri "$Api/shop/settings" -Headers $attH -Body '{"report_email":"a@b.co","default_float":1,"open_time":"09:00","close_time":"22:00","trading_days":[1]}'
+Add-Check -Label 'attendant is refused PUT /shop/settings' -Expected 403 -Actual $attPut.StatusCode
+$noTokSet = Invoke-Api -Method GET -Uri "$Api/shop/settings"
+Add-Check -Label 'shop settings need a token' -Expected 401 -Actual $noTokSet.StatusCode
+$setGet = Invoke-Api -Method GET -Uri "$Api/shop/settings" -Headers $ownerH
+Add-Check -Label 'owner reads shop settings' -Expected 200 -Actual $setGet.StatusCode
+if ($setGet.StatusCode -eq 200) {
+    $cur = $setGet.Body | ConvertFrom-Json
+    if ($cur.open_time -eq '09:00' -and $cur.close_time -eq '22:00' -and @($cur.trading_days).Count -eq 6) { Write-Host 'PASS  defaults are 09:00-22:00, Mon-Sat'; $script:pass++ }
+    else { Write-Host "FAIL  unexpected default settings: $($setGet.Body)"; $script:fail++ }
+}
+$badBodies = @(
+    @('bad email',   '{"report_email":"nope","default_float":0,"open_time":"09:00","close_time":"22:00","trading_days":[1]}'),
+    @('two emails',  '{"report_email":"a@b.co, c@d.co","default_float":0,"open_time":"09:00","close_time":"22:00","trading_days":[1]}'),
+    @('negative float', '{"report_email":"","default_float":-1,"open_time":"09:00","close_time":"22:00","trading_days":[1]}'),
+    @('close before open', '{"report_email":"","default_float":0,"open_time":"22:00","close_time":"09:00","trading_days":[1]}'),
+    @('no trading days', '{"report_email":"","default_float":0,"open_time":"09:00","close_time":"22:00","trading_days":[]}'),
+    @('day 9',       '{"report_email":"","default_float":0,"open_time":"09:00","close_time":"22:00","trading_days":[9]}')
+)
+foreach ($bad in $badBodies) {
+    $r = Invoke-Api -Method PUT -Uri "$Api/shop/settings" -Headers $ownerH -Body $bad[1]
+    Add-Check -Label "settings refused: $($bad[0])" -Expected 400 -Actual $r.StatusCode
+}
+$okPut = Invoke-Api -Method PUT -Uri "$Api/shop/settings" -Headers $ownerH -Body '{"report_email":"Owner@Example.com","default_float":1500,"open_time":"09:00","close_time":"21:30","trading_days":[1,2,3,4,5,6]}'
+Add-Check -Label 'owner saves valid settings' -Expected 200 -Actual $okPut.StatusCode
+$echo = Invoke-Api -Method GET -Uri "$Api/shop/settings" -Headers $ownerH
+if ($echo.StatusCode -eq 200) {
+    $e = $echo.Body | ConvertFrom-Json
+    if ([double]$e.default_float -eq 1500 -and $e.close_time -eq '21:30' -and $e.report_email -eq 'owner@example.com') { Write-Host 'PASS  saved settings read back (email lower-cased)'; $script:pass++ }
+    else { Write-Host "FAIL  settings did not read back: $($echo.Body)"; $script:fail++ }
+}
+$dayAfter = Invoke-Api -Method GET -Uri "$Api/day/summary" -Headers $ownerH
+if ($dayAfter.StatusCode -eq 200 -and [double](($dayAfter.Body | ConvertFrom-Json).cash.opening_float) -eq 1500) { Write-Host 'PASS  the day summary uses the saved float'; $script:pass++ }
+else { Write-Host "FAIL  day summary float not 1500: $($dayAfter.Body)"; $script:fail++ }
+# put the shop back the way the rest of the run expects
+$null = Invoke-Api -Method PUT -Uri "$Api/shop/settings" -Headers $ownerH -Body '{"report_email":"","default_float":0,"open_time":"09:00","close_time":"22:00","trading_days":[1,2,3,4,5,6]}'
+
 
 Write-Host ''
 Write-Host '==================================================='

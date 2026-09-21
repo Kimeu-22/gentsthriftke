@@ -335,6 +335,11 @@
     .dactions { display: flex; margin-top: var(--s4); }
     @media (max-width: 900px) { .daytoggle { width: 100%; } .daytoggle button { flex: 1; } .dactions .btn { width: 100%; } }
 
+    /* ---------- shop settings ---------- */
+    .daypick { display: flex; flex-wrap: wrap; width: 100%; }
+    .daypick button { flex: 1 1 0; min-width: 0; padding: 0 var(--s1); font-size: 12.5px; }
+    .hint { color: var(--muted); font-size: 12.5px; margin: var(--s2) 0 0; }
+
     /* ---------- notice + modal + skeleton ---------- */
     .notice { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 60; width: min(370px, calc(100% - 32px)); background: var(--notice-bg); color: var(--notice-fg); border-radius: var(--r-md); padding: var(--s3) var(--s4); box-shadow: var(--shadow-lg); font-size: 14px; font-weight: 600; animation: rise .22s ease; }
     @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
@@ -469,6 +474,10 @@
               Dark mode <span class="switch" aria-hidden="true"></span>
             </button>
             <hr>
+            <button id="shop-settings" class="hidden" type="button" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+              Shop settings
+            </button>
             <button id="edit-profile" type="button" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
               My details
@@ -657,6 +666,7 @@
       $('#app').classList.remove('hidden');
       $('#bottomnav').classList.remove('hidden');
       renderTabs(sync.session?.staff?.role);
+      $('#shop-settings').classList.toggle('hidden', sync.session?.staff?.role !== 'owner');
       render();
     }
 
@@ -690,6 +700,7 @@
       if (currentTab === 'money') renderMoney();
       if (currentTab === 'dashboard') renderDashboard();
       if (currentTab === 'team') renderTeam();
+      if (currentTab === 'settings') renderSettings();
     }
 
     function renderSellPreservingFocus() {
@@ -1140,6 +1151,70 @@
         <div class="dactions"><a class="btn secondary" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text=${encodeURIComponent(daySummaryText(s))}">Share on WhatsApp</a></div>`);
     }
 
+    /* ---------- Shop settings (owner only, opened from the account menu) ---------- */
+    const DAY_NAMES = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [7, 'Sun']];
+
+    async function renderSettings() {
+      const role = sync.session?.staff?.role;
+      if (role !== 'owner') {   // e.g. an attendant signed in after the owner left Settings open
+        currentTab = 'sell';
+        renderTabs(role);
+        return render();
+      }
+      $('#view').innerHTML = skeleton();
+      let settings;
+      try {
+        settings = await sync.shopSettings();
+      } catch (error) {
+        if (error instanceof AuthExpiredError) return;
+        $('#view').innerHTML = `<section class="card"><div class="eyebrow">Owner only</div><h2>Shop settings</h2><div class="error">${escapeHtml(error.message)}</div></section>`;
+        return;
+      }
+      const days = new Set((settings.trading_days || []).map(Number));
+      $('#view').innerHTML = `<section class="card">
+        <div class="eyebrow">Owner only</div><h2>Shop settings</h2>
+        <p class="muted">${escapeHtml(settings.name || '')} · ${escapeHtml(settings.timezone || '')}</p>
+        <div class="form-grid">
+          <label class="field"><span>Email for the daily summary</span>
+            <input id="set-email" type="email" inputmode="email" autocomplete="off" placeholder="owner@example.com" value="${escapeHtml(settings.report_email || '')}"></label>
+          <label class="field"><span>Opening float (KES)</span>
+            <input id="set-float" type="text" inputmode="decimal" placeholder="0" value="${escapeHtml(String(Number(settings.default_float || 0)))}"></label>
+          <label class="field"><span>Opens</span><input id="set-open" type="time" value="${escapeHtml(settings.open_time || '09:00')}"></label>
+          <label class="field"><span>Closes</span><input id="set-close" type="time" value="${escapeHtml(settings.close_time || '22:00')}"></label>
+          <div class="field"><span>Trading days</span>
+            <div class="daytoggle daypick" role="group" aria-label="Trading days">
+              ${DAY_NAMES.map(([n, label]) => `<button type="button" data-tday="${n}" class="${days.has(n) ? 'active' : ''}" aria-pressed="${days.has(n)}">${label}</button>`).join('')}
+            </div>
+            <p class="hint">Sundays and holidays are emailed only if something was recorded.</p>
+          </div>
+          <button id="save-settings" class="btn" type="button">Save settings</button>
+        </div></section>`;
+      $('#view').querySelectorAll('[data-tday]').forEach(button => button.onclick = () => {
+        const on = !button.classList.contains('active');
+        button.classList.toggle('active', on);
+        button.setAttribute('aria-pressed', String(on));
+      });
+      $('#save-settings').onclick = async () => {
+        const button = $('#save-settings');
+        const chosen = [...$('#view').querySelectorAll('[data-tday].active')].map(b => Number(b.dataset.tday));
+        button.disabled = true;
+        try {
+          await sync.saveShopSettings({
+            report_email: $('#set-email').value.trim(),
+            default_float: Number($('#set-float').value.trim() || 0),
+            open_time: $('#set-open').value,
+            close_time: $('#set-close').value,
+            trading_days: chosen,
+          });
+          toast('Settings saved.');
+        } catch (error) {
+          if (!(error instanceof AuthExpiredError)) toast(error.message);
+        } finally {
+          button.disabled = false;
+        }
+      };
+    }
+
     async function recordDebtPayment(saleId, method, amount, balance) {
       const numAmount = Number(amount);
       if (!Number.isFinite(numAmount) || numAmount <= 0) return toast('Enter a valid amount.');
@@ -1386,6 +1461,16 @@
     };
     $('#logout').onclick = () => { setMenuOpen(false); sync.logout(); showLogin(); };
     $('#change-pin').onclick = () => { setMenuOpen(false); openChangePinModal(); };
+    $('#shop-settings').onclick = () => {
+      setMenuOpen(false);
+      if (sync.session?.staff?.role !== 'owner') return;
+      currentTab = 'settings';
+      basketOpen = false;
+      document.body.classList.remove('basket-open');
+      window.scrollTo({ top: 0 });
+      renderTabs('owner');   // no tab highlighted while Settings is open
+      render();
+    };
     $('#edit-profile').onclick = () => { setMenuOpen(false); editOwnProfile(); };
 
     /* ---------- theme ---------- */

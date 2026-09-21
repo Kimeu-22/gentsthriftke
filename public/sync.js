@@ -342,6 +342,26 @@ export class SyncClient {
     return this.authRequest(`/day/summary${query}`);   // 401 -> logout + AuthExpiredError, as elsewhere
   }
 
+  // Owner-only shop settings (report email, float, hours, trading days).
+  async shopSettings() {
+    this.requireOwnerOnline();
+    return this.authRequest('/shop/settings');
+  }
+
+  async saveShopSettings(settings) {
+    this.requireOwnerOnline();
+    return this.authRequest('/shop/settings', { method: 'PUT', body: JSON.stringify(settings) });
+  }
+
+  requireOwnerOnline() {
+    if (this.session?.staff?.role !== 'owner') throw new Error('Only the owner can do that');
+    if (!navigator.onLine) {
+      const error = new Error('You are offline. Settings need a connection.');
+      error.isNetworkError = true;
+      throw error;
+    }
+  }
+
   async changeOwnPin(currentPin, newPin) {
     return this.authRequest('/auth/change-pin', {
       method: 'POST',
