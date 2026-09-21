@@ -287,15 +287,13 @@ SELECT t('has_logo is a plain boolean',            (jsonb_typeof(fn_report('mont
 SELECT t('...and no image data is included',       (NOT (fn_report('month','2026-03-15')->'shop' ? 'data'))::int, 1);
 SELECT t('shop name is shown',                     (rt('month','2026-03-15','shop,name') = 'Report Test Shop R')::int, 1);
 
-\echo '    --- granularities that do not exist yet, and the future ---'
+\echo '    --- paid granularities are locked (17_report_paywall.sql), unknown ones refused, and the future ---'
+SELECT t('an unpaid quarter comes back locked, not as figures', (fn_report('quarter','2026-03-15')->>'locked' = 'true' AND NOT (fn_report('quarter','2026-03-15') ? 'sales'))::int, 1);
+SELECT t('an unpaid year comes back locked, not as figures',    (fn_report('year','2026-03-15')->>'locked' = 'true' AND NOT (fn_report('year','2026-03-15') ? 'sales'))::int, 1);
 DO $$ BEGIN
-  PERFORM fn_report('quarter', '2026-03-15');
-  RAISE NOTICE 'FAIL  quarter accepted';
-EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS  quarter is refused until the paywall exists'; END $$;
-DO $$ BEGIN
-  PERFORM fn_report('year', '2026-03-15');
-  RAISE NOTICE 'FAIL  year accepted';
-EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS  year is refused until the paywall exists'; END $$;
+  PERFORM fn_report('decade', '2026-03-15');
+  RAISE NOTICE 'FAIL  an unknown granularity accepted';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS  an unknown granularity is refused'; END $$;
 DO $$ BEGIN
   PERFORM fn_report(NULL, '2026-03-15');
   RAISE NOTICE 'FAIL  null granularity accepted';

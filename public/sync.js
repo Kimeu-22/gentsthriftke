@@ -385,6 +385,13 @@ export class SyncClient {
     return this.authRequest(`/reports${q}`);
   }
 
+  // Owner only, online only: send the M-Pesa code for a quarter, half-year or year report.
+  // The operator approves it afterwards; the report then opens for free.
+  async requestReport(granularity, date, mpesaCode) {
+    this.requireOwnerOnline('Sending the payment code needs a connection');
+    return this.authRequest('/reports/purchase', { method: 'POST', body: JSON.stringify({ granularity, date: date || null, mpesa_code: mpesaCode }) });
+  }
+
   // Owner only, online only: enter or correct the count for a day (default: today).
   async ownerCountDay(date, countedCash) {
     this.requireOwnerOnline('Saving the count needs a connection');

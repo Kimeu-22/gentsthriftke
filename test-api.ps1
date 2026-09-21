@@ -629,7 +629,7 @@ Add-Check -Label 'owner reads the day report'  -Expected 200 -Actual (Invoke-Api
 $wk = Invoke-Api -Method GET -Uri "$Api/reports?granularity=week&date=2026-03-04" -Headers $ownerH
 Add-Check -Label 'owner reads a week report' -Expected 200 -Actual $wk.StatusCode
 if ($wk.StatusCode -eq 200 -and ($wk.Body | ConvertFrom-Json).period.from -eq '2026-03-02') { Write-Host 'PASS  the week starts on Monday'; $script:pass++ } else { Write-Host 'FAIL  week does not start Monday'; $script:fail++ }
-foreach ($g in @('quarter','half','year','decade','')) {
+foreach ($g in @('decade','')) {
     Add-Check -Label "granularity '$g' is refused" -Expected 400 -Actual (Invoke-Api -Method GET -Uri "$Api/reports?granularity=$g" -Headers $ownerH).StatusCode
 }
 Add-Check -Label 'a missing granularity is refused' -Expected 400 -Actual (Invoke-Api -Method GET -Uri "$Api/reports" -Headers $ownerH).StatusCode
@@ -677,6 +677,84 @@ Add-Check -Label 'owner removes the logo' -Expected 200 -Actual (Invoke-Api -Met
 Add-Check -Label 'removing again is harmless' -Expected 200 -Actual (Invoke-Api -Method DELETE -Uri "$Api/shop/logo" -Headers $ownerH).StatusCode
 $gone = Invoke-Api -Method GET -Uri "$Api/shop/logo" -Headers $ownerH
 if ($gone.StatusCode -eq 200 -and ($gone.Body | ConvertFrom-Json).has_logo -eq $false) { Write-Host 'PASS  the logo is gone'; $script:pass++ } else { Write-Host "FAIL  logo still there: $($gone.Body)"; $script:fail++ }
+
+Write-Host ''
+Write-Host '=== paid reports (quarter / half-year / year) ==='
+$q0 = Invoke-Api -Method GET -Uri "$Api/reports?granularity=quarter&date=2026-08-15" -Headers $ownerH
+Add-Check -Label 'an unpaid quarter answers 200' -Expected 200 -Actual $q0.StatusCode
+if ($q0.StatusCode -eq 200) {
+    $ql = $q0.Body | ConvertFrom-Json
+    if ($ql.locked -eq $true -and [double]$ql.price -eq 100 -and $ql.period.from -eq '2026-07-01' -and $ql.period.to -eq '2026-09-30') { Write-Host 'PASS  the quarter is locked, KES 100, 1 Jul to 30 Sep'; $script:pass++ } else { Write-Host "FAIL  locked quarter wrong: $($q0.Body)"; $script:fail++ }
+    if ($ql.sales_count -ge 12 -and $null -eq $ql.purchase) { Write-Host 'PASS  the teaser has a sale count and no purchase yet'; $script:pass++ } else { Write-Host "FAIL  teaser wrong: $($q0.Body)"; $script:fail++ }
+    if ($q0.Body -notmatch '"sales"|"money_in"|"profit"|"top_items"|customer_phone') { Write-Host 'PASS  the locked answer carries no figures'; $script:pass++ } else { Write-Host "FAIL  locked answer leaks figures: $($q0.Body)"; $script:fail++ }
+    if ($null -ne $ql.pay) { Write-Host 'PASS  the locked answer says where to pay (may be empty)'; $script:pass++ } else { Write-Host 'FAIL  no pay block'; $script:fail++ }
+}
+foreach ($g in @('half','year')) {
+    $lk = Invoke-Api -Method GET -Uri "$Api/reports?granularity=$g&date=2026-08-15" -Headers $ownerH
+    if ($lk.StatusCode -eq 200 -and ($lk.Body | ConvertFrom-Json).locked -eq $true) { Write-Host "PASS  an unpaid $g is locked"; $script:pass++ } else { Write-Host "FAIL  $g not locked: $($lk.Body)"; $script:fail++ }
+}
+Add-Check -Label 'attendant is refused a paid report' -Expected 403 -Actual (Invoke-Api -Method GET -Uri "$Api/reports?granularity=quarter" -Headers $attH).StatusCode
+$buy = @{ granularity = 'quarter'; date = '2026-08-15'; mpesa_code = 'tst1234567' }
+Add-Check -Label 'buying needs a token' -Expected 401 -Actual (Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Body ($buy | ConvertTo-Json)).StatusCode
+Add-Check -Label 'attendant cannot buy a report' -Expected 403 -Actual (Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $attH -Body ($buy | ConvertTo-Json)).StatusCode
+Add-Check -Label 'a month cannot be bought' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body (@{ granularity = 'month'; mpesa_code = 'TST1234567' } | ConvertTo-Json)).StatusCode
+foreach ($badCode in @('', 'short', 'TST123456!', 'TOOLONGCODE123')) {
+    Add-Check -Label "M-Pesa code '$badCode' is refused" -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body (@{ granularity = 'quarter'; date = '2026-08-15'; mpesa_code = $badCode } | ConvertTo-Json)).StatusCode
+}
+Add-Check -Label 'a missing code is refused' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body (@{ granularity = 'quarter'; date = '2026-08-15' } | ConvertTo-Json)).StatusCode
+Add-Check -Label 'a garbage date is refused' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body (@{ granularity = 'quarter'; date = '2026-13-45'; mpesa_code = 'TST1234567' } | ConvertTo-Json)).StatusCode
+Add-Check -Label 'a future period is refused' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body (@{ granularity = 'year'; date = '2100-01-01'; mpesa_code = 'TST1234567' } | ConvertTo-Json)).StatusCode
+$pur = Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body ($buy | ConvertTo-Json)
+Add-Check -Label 'owner sends the M-Pesa code for the quarter' -Expected 201 -Actual $pur.StatusCode
+if ($pur.StatusCode -eq 201) {
+    $pj = $pur.Body | ConvertFrom-Json
+    if ($pj.status -eq 'pending' -and $pj.mpesa_code -eq 'TST1234567' -and $pj.period_start -eq '2026-07-01' -and [double]$pj.amount -eq 100) { Write-Host 'PASS  the payment is pending, code tidied to capitals, KES 100'; $script:pass++ } else { Write-Host "FAIL  purchase wrong: $($pur.Body)"; $script:fail++ }
+}
+Add-Check -Label 'sending it again is a conflict' -Expected 409 -Actual (Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body ($buy | ConvertTo-Json)).StatusCode
+Add-Check -Label 'the same code for another period is a conflict' -Expected 409 -Actual (Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body (@{ granularity = 'half'; date = '2026-08-15'; mpesa_code = 'TST1234567' } | ConvertTo-Json)).StatusCode
+$purchaseId = $null
+$q1 = Invoke-Api -Method GET -Uri "$Api/reports?granularity=quarter&date=2026-08-15" -Headers $ownerH
+if ($q1.StatusCode -eq 200) {
+    $j1 = $q1.Body | ConvertFrom-Json
+    if ($j1.locked -eq $true -and $j1.purchase.status -eq 'pending') { Write-Host 'PASS  still locked, and it shows the payment is waiting'; $script:pass++ } else { Write-Host "FAIL  pending state wrong: $($q1.Body)"; $script:fail++ }
+    $purchaseId = $j1.purchase.id
+}
+if ($env:ADMIN_DATABASE_URL -and $purchaseId) {
+    $op = Join-Path $PSScriptRoot 'operator-reports.mjs'
+    $short = $purchaseId.Substring(0, 8)
+    $list = (& node $op list 2>&1 | Out-String)
+    if ($LASTEXITCODE -eq 0 -and $list -match $short -and $list -match 'TST1234567') { Write-Host 'PASS  the operator tool lists the waiting payment'; $script:pass++ } else { Write-Host "FAIL  operator list: $list"; $script:fail++ }
+    $dry = (& node $op approve $short 2>&1 | Out-String)
+    $q2 = (Invoke-Api -Method GET -Uri "$Api/reports?granularity=quarter&date=2026-08-15" -Headers $ownerH).Body | ConvertFrom-Json
+    if ($dry -match 'Dry run' -and $q2.locked -eq $true) { Write-Host 'PASS  approving without --apply changes nothing'; $script:pass++ } else { Write-Host "FAIL  dry run changed state: $dry"; $script:fail++ }
+    $done = (& node $op approve $short --apply --operator 'CI operator' 2>&1 | Out-String)
+    if ($LASTEXITCODE -eq 0 -and $done -match 'Done: approved') { Write-Host 'PASS  the operator approves the payment'; $script:pass++ } else { Write-Host "FAIL  approve: $done"; $script:fail++ }
+    $open = Invoke-Api -Method GET -Uri "$Api/reports?granularity=quarter&date=2026-08-15" -Headers $ownerH
+    Add-Check -Label 'the approved quarter opens' -Expected 200 -Actual $open.StatusCode
+    if ($open.StatusCode -eq 200) {
+        $oj = $open.Body | ConvertFrom-Json
+        $sumMonths = 0.0
+        foreach ($m in @('2026-07-15','2026-08-15','2026-09-15')) { $sumMonths += [double](((Invoke-Api -Method GET -Uri "$Api/reports?granularity=month&date=$m" -Headers $ownerH).Body | ConvertFrom-Json).sales.total) }
+        if ($null -eq $oj.locked -and $oj.period.from -eq '2026-07-01' -and [double]$oj.sales.total -eq $sumMonths -and [double]$oj.sales.total -ge 19800) { Write-Host 'PASS  the quarter total equals July + August + September'; $script:pass++ } else { Write-Host "FAIL  quarter figures wrong (sum of months $sumMonths): $($open.Body)"; $script:fail++ }
+    }
+    $hk = (Invoke-Api -Method GET -Uri "$Api/reports?granularity=half&date=2026-08-15" -Headers $ownerH).Body | ConvertFrom-Json
+    if ($hk.locked -eq $true) { Write-Host 'PASS  paying for the quarter did not open the half-year'; $script:pass++ } else { Write-Host 'FAIL  half-year opened by a quarter payment'; $script:fail++ }
+    Add-Check -Label 'an unlocked quarter cannot be bought again' -Expected 409 -Actual (Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body (@{ granularity = 'quarter'; date = '2026-08-15'; mpesa_code = 'TST9999999' } | ConvertTo-Json)).StatusCode
+    $req2 = Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body (@{ granularity = 'half'; date = '2026-08-15'; mpesa_code = 'TST7654321' } | ConvertTo-Json)
+    Add-Check -Label 'owner asks for the half-year' -Expected 201 -Actual $req2.StatusCode
+    $hid = (($req2.Body | ConvertFrom-Json).id).Substring(0, 8)
+    $noNote = (& node $op reject $hid --apply 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0 -and $noNote -match 'Say why') { Write-Host 'PASS  rejecting without a reason is refused'; $script:pass++ } else { Write-Host "FAIL  reject without note: $noNote"; $script:fail++ }
+    $rej = (& node $op reject $hid --note 'Amount received was KES 50' --apply 2>&1 | Out-String)
+    if ($LASTEXITCODE -eq 0 -and $rej -match 'Done: rejected') { Write-Host 'PASS  the operator rejects with a reason'; $script:pass++ } else { Write-Host "FAIL  reject: $rej"; $script:fail++ }
+    $hk2 = (Invoke-Api -Method GET -Uri "$Api/reports?granularity=half&date=2026-08-15" -Headers $ownerH).Body | ConvertFrom-Json
+    if ($hk2.locked -eq $true -and $hk2.purchase.status -eq 'rejected' -and $hk2.purchase.note -eq 'Amount received was KES 50') { Write-Host 'PASS  the owner sees the rejection and the reason'; $script:pass++ } else { Write-Host "FAIL  rejection not shown: $($hk2 | ConvertTo-Json -Compress)"; $script:fail++ }
+    Add-Check -Label 'after a rejection the owner may send a new code' -Expected 201 -Actual (Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body (@{ granularity = 'half'; date = '2026-08-15'; mpesa_code = 'TST1122334' } | ConvertTo-Json)).StatusCode
+    $again = (& node $op approve $short --apply 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0 -and $again -match 'already') { Write-Host 'PASS  approving twice is refused by the tool'; $script:pass++ } else { Write-Host "FAIL  double approve: $again"; $script:fail++ }
+} else {
+    Write-Host 'SKIP  operator approval checks (set ADMIN_DATABASE_URL to run them)'
+}
 
 Write-Host ''
 Write-Host '==================================================='
