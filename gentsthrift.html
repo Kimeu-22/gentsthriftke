@@ -270,7 +270,7 @@
     .rp-nav input[type="month"] { min-height: 38px; }
     .rp-later { margin: var(--s3) 0 0; font-size: 12.5px; color: var(--muted); }
     .rp-body { display: grid; gap: var(--s4); margin-top: var(--s4); }
-    .rp-body > .card { margin-top: 0; }
+    .rp-body > .card, .rp-cols > .card { margin-top: 0; }
     .rp-head { display: flex; align-items: center; gap: var(--s4); }
     .rp-head .grow { min-width: 0; }
     .rp-head h2 { margin: 0; overflow-wrap: anywhere; }
@@ -294,6 +294,8 @@
     .rp-chart .grid { stroke: var(--line-soft); stroke-width: 1; }
     .rp-chart .bar { fill: var(--green); }
     .rp-chart .bar.zero { fill: var(--line); }
+    .rp-actions { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; margin-top: var(--s4); }
+    .rp-actions .hint { color: var(--muted); font-size: 12.5px; flex: 1 1 200px; }
     .rp-note { margin: var(--s3) 0 0; padding: var(--s3); border-radius: var(--r-md); background: var(--surface2); border: 1px solid var(--line-soft); color: var(--ink-soft); font-size: 13px; }
     .rp-note.warn { border-color: var(--warn); }
 
@@ -521,7 +523,21 @@
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
     }
-    @media print { .topbar, .tabs, .bottomnav, .basket-bar, .notice { display: none !important; } .card { box-shadow: none; border-color: #ccc; } }
+    /* Printing / Save as PDF. The page is switched to the light colours while printing (see the beforeprint
+       handler), so a phone in dark mode still produces a normal paper report. */
+    @page { size: A4; margin: 12mm; }
+    .rp-print-foot { display: none; }
+    @media print {
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .topbar, .tabs, .bottomnav, .basket-bar, .notice, .splash, .no-print { display: none !important; }
+      body { background: var(--card); background-image: none; }
+      .shell { width: 100%; padding: 0; }
+      .card { box-shadow: none; break-inside: avoid; }
+      .rp-body { margin-top: 0; gap: var(--s3); }
+      .rp-body .stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .rp-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .rp-print-foot { display: block; margin-top: var(--s3); text-align: center; color: var(--muted); font-size: 11px; }
+    }
   </style>
 </head>
 <body>
@@ -1908,7 +1924,9 @@
           <div class="grow"><div class="shopname">${escapeHtml(r.shop.name || '')}</div>
             <h2>${escapeHtml(reportTitle(r))}</h2>
             <div class="sub">${r.partial ? `So far: ${r.elapsed_days} of ${len} days` : (r.granularity === 'day' ? 'Full day' : `${len} days`)}${r.sales.count ? '' : ' · No sales recorded'}</div>
-          </div></div></section>
+          </div></div>
+          <div class="rp-actions no-print"><button type="button" id="rp-print" class="btn small">Download as PDF</button>
+            <span class="hint">Opens the print window. Choose “Save as PDF” as the printer.</span></div></section>
 
         <section class="card"><div class="stat-grid">
           ${stat('is-key', 'Sales', escapeHtml(money(r.sales.total)), changeChip(c.sales_total, vs))}
@@ -1968,12 +1986,30 @@
         ${Number(cashOuts.count) || Number(r.voids.count) ? `<section class="card"><h3>Cash taken out and voided sales</h3>
           ${Number(cashOuts.count) ? line(`Cash taken out (${cashOuts.count})`, escapeHtml(money(cashOuts.total))) + (cashOuts.by_reason || []).map(b => line(`<span class="sub" style="margin-left:var(--s3)">${escapeHtml(b.reason)}</span>`, `<span class="sub">${escapeHtml(money(b.total))}</span>`)).join('') : ''}
           ${Number(r.voids.count) ? line(`Voided sales (${r.voids.count})`, escapeHtml(money(r.voids.value)), '<span class="sub">For information; these are not counted in sales.</span>') : ''}
-        </section>` : ''}`;
+        </section>` : ''}
+        <p class="rp-print-foot">Prepared ${escapeHtml(new Date().toLocaleString('en-GB', { timeZone: r.period.timezone || 'Africa/Nairobi', dateStyle: 'medium', timeStyle: 'short' }))}</p>`;
     }
+
+    // Any print (our button or the browser's own Ctrl+P) is done in the light colours, and a report is
+    // named after the shop and period so the saved PDF is easy to find.
+    let printRestore = null;
+    window.addEventListener('beforeprint', () => {
+      if (printRestore) return;   // already switched (some browsers announce a print twice)
+      const root = document.documentElement;
+      printRestore = { theme: root.getAttribute('data-theme'), title: document.title };
+      root.setAttribute('data-theme', 'light');
+      if (currentTab === 'reports' && reportLast) document.title = `${reportLast.shop?.name || 'Shop'} report - ${reportTitle(reportLast)}`;
+    });
+    window.addEventListener('afterprint', () => {
+      if (!printRestore) return;
+      if (printRestore.theme) document.documentElement.setAttribute('data-theme', printRestore.theme); else document.documentElement.removeAttribute('data-theme');
+      document.title = printRestore.title;
+      printRestore = null;
+    });
 
     async function renderReports() {
       const kindBtn = ([kind, label]) => `<button type="button" data-rk="${kind}" aria-pressed="${reportPick.kind === kind}">${label}</button>`;
-      $('#view').innerHTML = `<section class="card"><div class="eyebrow">Owner only</div><h2>Reports</h2>
+      $('#view').innerHTML = `<section class="card no-print"><div class="eyebrow">Owner only</div><h2>Reports</h2>
         <div class="rp-seg stack-sm" role="group" aria-label="Report period">${REPORT_KINDS.map(kindBtn).join('')}</div>
         <div class="rp-nav">
           <button type="button" id="rp-earlier" class="btn ghost small" disabled>‹ Earlier</button>
@@ -2014,6 +2050,7 @@
         }
         if (mine !== reportSeq || currentTab !== 'reports') return;
         $('#report-body').innerHTML = reportHtml(report, logoUri);
+        $('#rp-print').onclick = () => window.print();
         const atNow = report.period.to >= zoneToday(report.period.timezone);
         $('#rp-earlier').disabled = false;
         $('#rp-later').disabled = atNow;
