@@ -9,6 +9,10 @@
  * (shop time) TODAY, so approve promptly. This connects with ADMIN_DATABASE_URL, so
  * owners can never approve their own payments.
  *
+ * From a PHONE: open /operator on the site and sign in with the operator key. Set the key once
+ * (or replace it, if a phone is lost) with:   node --env-file=.env operator-reports.mjs set-key --apply
+ * The key is shown once and only a hash is kept, so save it in your password manager.
+ *
  * Usage (from backend/, with .env holding ADMIN_DATABASE_URL):
  *   node --env-file=.env operator-reports.mjs list [--all]
  *   node --env-file=.env operator-reports.mjs approve <id> [--operator "Your name"] [--apply]
@@ -19,6 +23,7 @@
  * ------------------------------------------------------------------------- */
 
 import pg from 'pg';
+import { randomBytes } from 'node:crypto';
 
 function parseArgs(argv) {
   const out = { _: [], apply: false, all: false };
@@ -38,8 +43,8 @@ if (!process.env.ADMIN_DATABASE_URL) {
   console.error('ADMIN_DATABASE_URL is not set. Run with: node --env-file=.env operator-reports.mjs ...');
   process.exit(1);
 }
-if (!['list', 'approve', 'reject'].includes(command)) {
-  console.error('Usage: operator-reports.mjs list [--all] | approve <id> [--apply] | reject <id> --note "why" [--apply]');
+if (!['list', 'approve', 'reject', 'set-key'].includes(command)) {
+  console.error('Usage: operator-reports.mjs list [--all] | approve <id> [--apply] | reject <id> --note "why" [--apply] | set-key [--apply]');
   process.exit(1);
 }
 
@@ -47,6 +52,21 @@ const ADMIN = process.env.ADMIN_DATABASE_URL;
 const ssl = /neon\.tech|supabase|render\.com|railway/.test(ADMIN) || process.env.PGSSL === 'require' ? { rejectUnauthorized: false } : undefined;
 const client = new pg.Client({ connectionString: ADMIN, ssl });
 await client.connect();
+if (command === 'set-key') {
+  try {
+    if (!args.apply) {
+      console.log('This would create a NEW operator key for the /operator page. Any key you set before stops working.\nAdd --apply to do it.');
+    } else {
+      // 24 characters from an alphabet without look-alikes (no 0/O, 1/I): 120 bits, easy to type on a phone
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const key = [...randomBytes(24)].map(b => alphabet[b % 32]).join('').match(/.{4}/g).join('-');
+      await client.query('SELECT sp_operator_set_key($1::text)', [key]);
+      console.log(`Operator key (shown once, save it now):\n\n  ${key}\n\nOpen /operator on your phone and enter it. Only a hash is stored here, so it cannot be shown again.`);
+    }
+  } catch (e) { console.error(`\n${e.message}`); process.exitCode = 1; }
+  await client.end();
+  process.exit(process.exitCode || 0);
+}
 try {
   const rows = (await client.query(`
     SELECT rp.id, rp.status, to_char(rp.valid_on,'YYYY-MM-DD') AS valid_on, rp.amount, rp.mpesa_code,

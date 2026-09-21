@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Payments to approve</title>
+  <script>
+    (function () { try { var t = localStorage.getItem('gt-theme'); if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+  <style>
+    :root {
+      --font-display: ui-serif, Georgia, "Iowan Old Style", "Times New Roman", serif;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --ink: #15201b; --ink-soft: #46564d; --muted: #6d7d73;
+      --paper: #f4f1e8; --paper-2: #ece7da; --card: #fffdf8; --surface2: #fbf8f1;
+      --line: #e2ddcf; --line-soft: #ede9dd;
+      --green: #0f3b2c; --green-ink: #0f3b2c; --mint: #e2efe8; --on-accent: #fffdf8;
+      --brass: #9a6412; --brass-bg: #f7ecd9;
+      --pos: #16653f; --neg: #98362b; --neg-bg: #f9e7e3;
+      --focus: #16543f; --focus-halo: rgba(22,84,63,.22);
+      --shadow: 0 1px 2px rgba(21,32,27,.06), 0 8px 24px rgba(21,32,27,.06);
+      --overlay: rgba(21,32,27,.5);
+      --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s7: 32px;
+      --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-pill: 999px;
+    }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --ink: #eaf0ea; --ink-soft: #b9cabf; --muted: #8fa296;
+      --paper: #0b1210; --paper-2: #131d18; --card: #141e19; --surface2: #1b271f;
+      --line: #263a2f; --line-soft: #1e2e25;
+      --green: #4ade9d; --green-ink: #4ade9d; --mint: #17342a; --on-accent: #06251a;
+      --brass: #e2a75a; --brass-bg: #33260f;
+      --pos: #4ade9d; --neg: #f0857a; --neg-bg: #3a1e1a;
+      --focus: #4ade9d; --focus-halo: rgba(74,222,157,.25);
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35); --overlay: rgba(0,0,0,.65);
+    } }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --ink: #eaf0ea; --ink-soft: #b9cabf; --muted: #8fa296;
+      --paper: #0b1210; --paper-2: #131d18; --card: #141e19; --surface2: #1b271f;
+      --line: #263a2f; --line-soft: #1e2e25;
+      --green: #4ade9d; --green-ink: #4ade9d; --mint: #17342a; --on-accent: #06251a;
+      --brass: #e2a75a; --brass-bg: #33260f;
+      --pos: #4ade9d; --neg: #f0857a; --neg-bg: #3a1e1a;
+      --focus: #4ade9d; --focus-halo: rgba(74,222,157,.25);
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35); --overlay: rgba(0,0,0,.65);
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 400 15px/1.5 var(--font-sans);
+      padding: max(var(--s4), env(safe-area-inset-top)) var(--s4) max(var(--s7), env(safe-area-inset-bottom)); }
+    main { width: min(560px, 100%); margin: 0 auto; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-family: var(--font-display); font-weight: 600; letter-spacing: -.015em; font-size: 26px; line-height: 1.15; }
+    h2 { font-family: var(--font-display); font-weight: 600; font-size: 19px; }
+    .eyebrow { color: var(--brass); text-transform: uppercase; letter-spacing: .14em; font-size: 10.5px; font-weight: 800; margin-bottom: var(--s1); }
+    .hidden { display: none !important; }
+    button, input, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
+    .top { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s5); }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s5); box-shadow: var(--shadow); }
+    .stack { display: grid; gap: var(--s4); }
+    .btn { min-height: 46px; padding: 0 var(--s5); border-radius: var(--r-md); border: 1px solid var(--green); background: var(--green); color: var(--on-accent); font-weight: 700; }
+    .btn:disabled { opacity: .5; cursor: default; }
+    .btn.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+    .btn.danger { background: transparent; color: var(--neg); border-color: var(--neg); }
+    .btn.small { min-height: 38px; padding: 0 var(--s3); font-size: 13.5px; }
+    .field { display: grid; gap: 6px; }
+    .field span { font-size: 13px; font-weight: 700; color: var(--muted); }
+    input[type="password"], input[type="text"], textarea { width: 100%; min-height: 46px; padding: 10px 12px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--surface2); }
+    textarea { min-height: 84px; resize: vertical; }
+    input:focus, textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 4px var(--focus-halo); }
+    .check { display: flex; align-items: center; gap: var(--s2); font-size: 14px; color: var(--ink-soft); }
+    .check input { width: 20px; height: 20px; }
+    .err { padding: var(--s3); border-radius: var(--r-md); background: var(--neg-bg); color: var(--neg); font-size: 14px; font-weight: 600; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .bar { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+    .bar .grow { flex: 1 1 auto; }
+    .pay { display: grid; gap: var(--s3); }
+    .pay + .pay { margin-top: var(--s4); }
+    .pay .who { display: grid; gap: 2px; }
+    .pay .shop { font-family: var(--font-display); font-weight: 600; font-size: 19px; overflow-wrap: anywhere; }
+    .pay .code { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding: var(--s3); border-radius: var(--r-md); background: var(--mint); }
+    .pay .code b { font: 800 22px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .12em; color: var(--green-ink); }
+    .pay .amt { margin-left: auto; font-weight: 750; font-variant-numeric: tabular-nums; }
+    .pay .actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
+    a { color: var(--green-ink); }
+    .empty { text-align: center; padding: var(--s7) var(--s4); border: 1px dashed var(--line); border-radius: var(--r-md); color: var(--muted); }
+    .recent { display: grid; gap: 0; margin-top: var(--s3); }
+    .recent .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s3); padding: var(--s3) 0; border-top: 1px solid var(--line-soft); font-size: 14px; }
+    .recent .row .sub { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+    .pill { display: inline-block; padding: 2px 9px; border-radius: var(--r-pill); font-size: 11.5px; font-weight: 750; background: var(--paper-2); color: var(--muted); }
+    .pill.ok { background: var(--mint); color: var(--pos); } .pill.no { background: var(--neg-bg); color: var(--neg); }
+    details > summary { cursor: pointer; font-weight: 700; padding: var(--s2) 0; }
+    .sheet-back { position: fixed; inset: 0; z-index: 30; background: var(--overlay); display: grid; align-items: end; }
+    .sheet { background: var(--card); border-radius: var(--r-lg) var(--r-lg) 0 0; padding: var(--s5) var(--s5) max(var(--s6), env(safe-area-inset-bottom)); width: min(560px, 100%); margin: 0 auto; display: grid; gap: var(--s4); max-height: 92vh; overflow-y: auto; }
+    .sheet .big { font: 800 24px/1.1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .12em; }
+    .chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
+    .chip { min-height: 36px; padding: 0 var(--s3); border-radius: var(--r-pill); border: 1px solid var(--line); background: transparent; font-size: 13.5px; }
+    .toast { position: fixed; left: var(--s4); right: var(--s4); bottom: max(var(--s5), env(safe-area-inset-bottom)); z-index: 40; width: min(520px, calc(100% - 32px)); margin: 0 auto; padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--ink); color: var(--paper); font-weight: 600; box-shadow: var(--shadow); }
+    @media (prefers-reduced-motion: no-preference) { .toast { animation: rise .2s ease both; } @keyframes rise { from { opacity: 0; transform: translateY(8px); } } }
+  </style>
+</head>
+<body>
+<main>
+  <section id="signin" class="stack hidden">
+    <div><div class="eyebrow">Operator only</div><h1>Payments to approve</h1></div>
+    <form id="key-form" class="card stack" autocomplete="on">
+      <label class="field"><span>Operator key</span>
+        <input id="key" type="password" autocomplete="current-password" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" required></label>
+      <label class="check"><input id="remember" type="checkbox" checked> Remember the key on this phone</label>
+      <div id="key-err" class="err hidden" role="alert"></div>
+      <button class="btn" id="key-go" type="submit">Open</button>
+      <p class="muted">Set with <b>operator-reports.mjs set-key</b> on your computer. If you lose this phone, set a new key there and the old one stops working.</p>
+    </form>
+  </section>
+
+  <section id="board" class="stack hidden">
+    <div class="top">
+      <div><div class="eyebrow">Operator only</div><h1>Payments to approve</h1></div>
+      <div class="bar"><button id="refresh" class="btn ghost small" type="button">Refresh</button><button id="lock" class="btn ghost small" type="button">Lock</button></div>
+    </div>
+    <p class="muted" id="updated" aria-live="polite"></p>
+    <div id="pending" class="stack"></div>
+    <details id="recent-box" class="card"><summary>Recent decisions</summary><div id="recent" class="recent"></div></details>
+  </section>
+</main>
+
+<div id="sheet" class="sheet-back hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet" id="sheet-body"></div></div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+  var KEY_STORE = 'gt-operator-key';
+  var $ = function (s) { return document.querySelector(s); };
+  var key = '';
+  var busy = false;
+  var timer = null;
+
+  function esc(v) { var d = document.createElement('div'); d.textContent = v == null ? '' : String(v); return d.innerHTML; }
+  function money(v) { return 'KES ' + Number(v || 0).toLocaleString('en-KE', { maximumFractionDigits: 2 }); }
+  function ago(iso) {
+    var mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+    if (mins < 1) return 'just now';
+    if (mins < 60) return mins + ' min ago';
+    var h = Math.round(mins / 60);
+    return h < 24 ? h + ' h ago' : Math.round(h / 24) + ' d ago';
+  }
+  function when(iso, tz) {
+    try { return new Date(iso).toLocaleString('en-GB', { timeZone: tz || 'Africa/Nairobi', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
+    catch (e) { return new Date(iso).toLocaleString('en-GB'); }
+  }
+  function toast(msg) {
+    var t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+    clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.add('hidden'); }, 4200);
+  }
+  function remembered() { try { return localStorage.getItem(KEY_STORE) || ''; } catch (e) { return ''; } }
+  function remember(k) { try { if (k) localStorage.setItem(KEY_STORE, k); else localStorage.removeItem(KEY_STORE); } catch (e) {} }
+
+  async function call(path, opts) {
+    var res;
+    try {
+      res = await fetch(path, Object.assign({ headers: Object.assign({ 'x-operator-key': key }, opts && opts.body ? { 'content-type': 'application/json' } : {}) }, opts || {}));
+    } catch (e) { var err = new Error('No connection. Try again when you are online.'); err.offline = true; throw err; }
+    var data = null; try { data = await res.json(); } catch (e) {}
+    if (!res.ok) { var er = new Error((data && data.error) || 'Something went wrong'); er.status = res.status; throw er; }
+    return data;
+  }
+
+  function showSignin(message) {
+    clearInterval(timer); key = '';
+    $('#board').classList.add('hidden'); $('#signin').classList.remove('hidden');
+    var e = $('#key-err'); if (message) { e.textContent = message; e.classList.remove('hidden'); } else e.classList.add('hidden');
+    $('#key-go').disabled = false;
+  }
+
+  function payCard(p) {
+    var phone = String(p.phone || '').replace(/[^0-9+]/g, '');
+    return '<article class="card pay" data-id="' + esc(p.id) + '">'
+      + '<div class="who"><div class="shop">' + esc(p.shop) + '</div>'
+      + '<div class="muted">From ' + esc(p.owner) + (phone ? ' · <a href="tel:' + esc(phone) + '">' + esc(p.phone) + '</a>' : '') + '</div>'
+      + '<div class="muted">Sent ' + esc(ago(p.requested_at)) + ' (' + esc(when(p.requested_at, p.timezone)) + ')</div></div>'
+      + '<div class="code"><b>' + esc(p.code) + '</b><button type="button" class="btn ghost small" data-copy="' + esc(p.code) + '">Copy</button><span class="amt">' + esc(money(p.amount)) + '</span></div>'
+      + '<div class="actions"><button type="button" class="btn" data-approve="' + esc(p.id) + '">Approve</button><button type="button" class="btn danger" data-reject="' + esc(p.id) + '">Reject</button></div>'
+      + '</article>';
+  }
+
+  var pendingById = {};
+  function render(data) {
+    pendingById = {};
+    (data.pending || []).forEach(function (p) { pendingById[p.id] = p; });
+    $('#pending').innerHTML = (data.pending || []).length
+      ? data.pending.map(payCard).join('')
+      : '<div class="empty" id="none">Nothing is waiting. Payments appear here when an owner sends an M-Pesa code.</div>';
+    $('#recent').innerHTML = (data.recent || []).length
+      ? data.recent.map(function (r) {
+          return '<div class="row"><span>' + esc(r.shop) + ' · <b>' + esc(r.code) + '</b></span><span class="pill ' + (r.status === 'approved' ? 'ok' : 'no') + '">' + esc(r.status) + '</span>'
+            + '<span class="sub">' + esc(money(r.amount)) + (r.valid_on ? ' · pass for ' + esc(r.valid_on) : '') + (r.note ? ' · ' + esc(r.note) : '') + '</span></div>';
+        }).join('')
+      : '<p class="muted">No decisions yet.</p>';
+    $('#updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  async function load(quiet) {
+    if (busy) return; busy = true;
+    try { render(await call('/operator/reports')); }
+    catch (e) {
+      if (e.status === 401 || e.status === 429) { remember(''); showSignin(e.message); }
+      else if (!quiet) toast(e.message);
+    } finally { busy = false; }
+  }
+
+  function enter() {
+    $('#signin').classList.add('hidden'); $('#board').classList.remove('hidden');
+    clearInterval(timer); timer = setInterval(function () { if (document.visibilityState === 'visible') load(true); }, 60000);
+    return load(false);
+  }
+
+  /* ---------- confirm sheets ---------- */
+  function openSheet(html) { $('#sheet-body').innerHTML = html; $('#sheet').classList.remove('hidden'); var f = $('#sheet-body button, #sheet-body textarea'); if (f) f.focus(); }
+  function closeSheet() { $('#sheet').classList.add('hidden'); $('#sheet-body').innerHTML = ''; }
+
+  function askApprove(p) {
+    openSheet('<h2 id="sheet-title">Approve this payment?</h2>'
+      + '<p>Check your M-Pesa messages. Did <b>' + esc(money(p.amount)) + '</b> arrive with this code?</p>'
+      + '<div class="big">' + esc(p.code) + '</div>'
+      + '<p class="muted">' + esc(p.shop) + ' (' + esc(p.owner) + '). Approving opens all quarter, half-year and year reports for this shop until midnight tonight.</p>'
+      + '<button class="btn" id="do-approve" type="button">Yes, approve</button><button class="btn ghost" id="cancel" type="button">Not yet</button>');
+    $('#do-approve').onclick = function () { decide(p, true, '', this); };
+    $('#cancel').onclick = closeSheet;
+  }
+
+  function askReject(p) {
+    var reasons = ['I did not receive KES 100 with that code', 'The amount was less than KES 100', 'That code is not in my M-Pesa messages'];
+    openSheet('<h2 id="sheet-title">Reject this payment</h2>'
+      + '<p class="muted">' + esc(p.shop) + ' · <b>' + esc(p.code) + '</b>. The owner will see your reason.</p>'
+      + '<div class="chips">' + reasons.map(function (r, i) { return '<button type="button" class="chip" data-reason="' + i + '">' + esc(r) + '</button>'; }).join('') + '</div>'
+      + '<label class="field"><span>Reason</span><textarea id="reason" maxlength="300" placeholder="Why is it being rejected?"></textarea></label>'
+      + '<button class="btn danger" id="do-reject" type="button" disabled>Reject</button><button class="btn ghost" id="cancel" type="button">Cancel</button>');
+    var box = $('#reason'), go = $('#do-reject');
+    box.oninput = function () { go.disabled = !box.value.trim(); };
+    $('#sheet-body').querySelectorAll('[data-reason]').forEach(function (b) { b.onclick = function () { box.value = reasons[Number(b.dataset.reason)]; go.disabled = false; }; });
+    go.onclick = function () { decide(p, false, box.value.trim(), this); };
+    $('#cancel').onclick = closeSheet;
+  }
+
+  async function decide(p, approve, note, button) {
+    button.disabled = true;
+    try {
+      await call('/operator/reports/' + encodeURIComponent(p.id), { method: 'POST', body: JSON.stringify({ approve: approve, note: note }) });
+      closeSheet();
+      toast(approve ? 'Approved. ' + p.shop + ' can open paid reports until midnight.' : 'Rejected. The owner can see your reason.');
+      await load(true);
+    } catch (e) {
+      if (e.status === 401 || e.status === 429) { closeSheet(); remember(''); showSignin(e.message); return; }
+      button.disabled = false; toast(e.message); load(true);
+    }
+  }
+
+  /* ---------- wiring ---------- */
+  $('#key-form').onsubmit = async function (event) {
+    event.preventDefault();
+    key = $('#key').value.trim();
+    if (!key) return;
+    $('#key-go').disabled = true; $('#key-err').classList.add('hidden');
+    try {
+      var data = await call('/operator/reports');
+      remember($('#remember').checked ? key : '');
+      $('#key').value = '';
+      $('#signin').classList.add('hidden'); $('#board').classList.remove('hidden');
+      render(data);
+      clearInterval(timer); timer = setInterval(function () { if (document.visibilityState === 'visible') load(true); }, 60000);
+    } catch (e) { showSignin(e.message); }
+  };
+  $('#refresh').onclick = function () { load(false); };
+  $('#lock').onclick = function () { remember(''); showSignin(''); };
+  $('#pending').addEventListener('click', function (event) {
+    var b = event.target.closest('button'); if (!b) return;
+    if (b.dataset.copy) {
+      (navigator.clipboard ? navigator.clipboard.writeText(b.dataset.copy) : Promise.reject()).then(function () { toast('Code copied.'); }, function () { toast('Could not copy. Touch and hold the code.'); });
+    } else if (b.dataset.approve && pendingById[b.dataset.approve]) askApprove(pendingById[b.dataset.approve]);
+    else if (b.dataset.reject && pendingById[b.dataset.reject]) askReject(pendingById[b.dataset.reject]);
+  });
+  $('#sheet').addEventListener('click', function (event) { if (event.target === $('#sheet')) closeSheet(); });
+  document.addEventListener('keydown', function (event) { if (event.key === 'Escape') closeSheet(); });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && !$('#board').classList.contains('hidden')) load(true); });
+
+  key = remembered();
+  if (key) { $('#board').classList.remove('hidden'); enter(); } else showSignin('');
+})();
+</script>
+</body>
+</html>

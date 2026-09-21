@@ -777,6 +777,73 @@ if ($env:ADMIN_DATABASE_URL -and $purchaseId) {
 }
 
 Write-Host ''
+Write-Host '=== operator page (approve from a phone) ==='
+$opPage = Invoke-Api -Method GET -Uri "$Api/operator"
+Add-Check -Label 'the operator page is served' -Expected 200 -Actual $opPage.StatusCode
+if ($opPage.StatusCode -eq 200 -and $opPage.Body -match 'Payments to approve' -and $opPage.Body -match 'noindex') { Write-Host 'PASS  the page loads and asks search engines to ignore it'; $script:pass++ } else { Write-Host 'FAIL  operator page content wrong'; $script:fail++ }
+if ($opPage.Body -match 'https?://(?!localhost)') { Write-Host 'FAIL  the operator page loads something from outside'; $script:fail++ } else { Write-Host 'PASS  the operator page needs nothing from outside'; $script:pass++ }
+Add-Check -Label 'the list needs a key' -Expected 401 -Actual (Invoke-Api -Method GET -Uri "$Api/operator/reports").StatusCode
+if ($env:ADMIN_DATABASE_URL) {
+    $op = Join-Path $PSScriptRoot 'operator-reports.mjs'
+    $dryKey = (& node $op set-key 2>&1 | Out-String)
+    if ($dryKey -match 'Add --apply' -and $dryKey -notmatch '[A-Z2-9]{4}-[A-Z2-9]{4}-') { Write-Host 'PASS  set-key without --apply changes nothing'; $script:pass++ } else { Write-Host "FAIL  set-key dry run: $dryKey"; $script:fail++ }
+    $keyOut = (& node $op set-key --apply 2>&1 | Out-String)
+    $opKey = if ($keyOut -match '([A-Z2-9]{4}(-[A-Z2-9]{4}){5})') { $Matches[1] } else { $null }
+    if ($opKey) { Write-Host 'PASS  set-key prints a 24-character key once'; $script:pass++ } else { Write-Host "FAIL  no key printed: $keyOut"; $script:fail++ }
+    $keyH = @{ 'x-operator-key' = $opKey }
+    $wrongH = @{ 'x-operator-key' = 'ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ' }
+    Add-Check -Label 'a wrong key is refused' -Expected 401 -Actual (Invoke-Api -Method GET -Uri "$Api/operator/reports" -Headers $wrongH).StatusCode
+    Add-Check -Label 'a shop owner''s login token is not an operator key' -Expected 401 -Actual (Invoke-Api -Method GET -Uri "$Api/operator/reports" -Headers @{ 'x-operator-key' = ($ownerH['Authorization'] -replace '^Bearer ', '') }).StatusCode
+    $empty = Invoke-Api -Method GET -Uri "$Api/operator/reports" -Headers $keyH
+    Add-Check -Label 'the right key opens the list' -Expected 200 -Actual $empty.StatusCode
+    if ($empty.StatusCode -eq 200) {
+        $ej = $empty.Body | ConvertFrom-Json
+        if ($ej.pending.Count -eq 0 -and $ej.recent.Count -ge 1) { Write-Host 'PASS  nothing waiting, recent decisions listed'; $script:pass++ } else { Write-Host "FAIL  list wrong: $($empty.Body)"; $script:fail++ }
+    }
+    # the earlier paid-report tests left today's pass open: end it so the owner can pay again
+    & node -e "const pg=require('pg');(async()=>{const c=new pg.Client({connectionString:process.env.ADMIN_DATABASE_URL});await c.connect();await c.query('UPDATE report_purchase SET valid_on = valid_on - 10 WHERE status = \'approved\'');await c.end();})().catch(e=>{console.error(e);process.exit(1)})"
+    $sent = Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body (@{ mpesa_code = 'opw1234567' } | ConvertTo-Json)
+    Add-Check -Label 'an owner sends a code' -Expected 201 -Actual $sent.StatusCode
+    $lst = Invoke-Api -Method GET -Uri "$Api/operator/reports" -Headers $keyH
+    $pj = $null
+    if ($lst.StatusCode -eq 200) { $pj = ($lst.Body | ConvertFrom-Json).pending | Where-Object { $_.code -eq 'OPW1234567' } | Select-Object -First 1 }
+    if ($pj -and $pj.shop -and $pj.owner -and $pj.phone -and [double]$pj.amount -eq 100) { Write-Host 'PASS  the waiting payment shows shop, owner, phone, code and amount'; $script:pass++ } else { Write-Host "FAIL  pending missing: $($lst.Body)"; $script:fail++ }
+    if ($pj) {
+        Add-Check -Label 'a bad payment id is refused' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/operator/reports/not-an-id" -Headers $keyH -Body '{"approve":true}').StatusCode
+        Add-Check -Label 'approve must be true or false' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/operator/reports/$($pj.id)" -Headers $keyH -Body '{"approve":"yes"}').StatusCode
+        Add-Check -Label 'rejecting needs a reason' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/operator/reports/$($pj.id)" -Headers $keyH -Body '{"approve":false,"note":"  "}').StatusCode
+        Add-Check -Label 'a wrong key cannot approve' -Expected 401 -Actual (Invoke-Api -Method POST -Uri "$Api/operator/reports/$($pj.id)" -Headers $wrongH -Body '{"approve":true}').StatusCode
+        $still = ((Invoke-Api -Method GET -Uri "$Api/reports?granularity=year" -Headers $ownerH).Body | ConvertFrom-Json)
+        if ($still.locked -eq $true -and $still.purchase.status -eq 'pending') { Write-Host 'PASS  the refused approval left the payment waiting'; $script:pass++ } else { Write-Host 'FAIL  state changed by a refused approval'; $script:fail++ }
+        $ap = Invoke-Api -Method POST -Uri "$Api/operator/reports/$($pj.id)" -Headers $keyH -Body '{"approve":true}'
+        Add-Check -Label 'the operator approves from the page' -Expected 200 -Actual $ap.StatusCode
+        $yr = ((Invoke-Api -Method GET -Uri "$Api/reports?granularity=year" -Headers $ownerH).Body | ConvertFrom-Json)
+        if ($null -eq $yr.locked -and $yr.pass_valid_on) { Write-Host 'PASS  the owner''s paid reports are open'; $script:pass++ } else { Write-Host "FAIL  not open: $($yr | ConvertTo-Json -Compress)"; $script:fail++ }
+        Add-Check -Label 'approving twice is a conflict' -Expected 409 -Actual (Invoke-Api -Method POST -Uri "$Api/operator/reports/$($pj.id)" -Headers $keyH -Body '{"approve":true}').StatusCode
+        & node -e "const pg=require('pg');(async()=>{const c=new pg.Client({connectionString:process.env.ADMIN_DATABASE_URL});await c.connect();await c.query('UPDATE report_purchase SET valid_on = valid_on - 10 WHERE status = \'approved\'');await c.end();})().catch(e=>{console.error(e);process.exit(1)})"
+        $sent2 = Invoke-Api -Method POST -Uri "$Api/reports/purchase" -Headers $ownerH -Body (@{ mpesa_code = 'OPX7654321' } | ConvertTo-Json)
+        Add-Check -Label 'the next day the owner pays again' -Expected 201 -Actual $sent2.StatusCode
+        $pj2 = ((Invoke-Api -Method GET -Uri "$Api/operator/reports" -Headers $keyH).Body | ConvertFrom-Json).pending | Where-Object { $_.code -eq 'OPX7654321' } | Select-Object -First 1
+        $rj = Invoke-Api -Method POST -Uri "$Api/operator/reports/$($pj2.id)" -Headers $keyH -Body '{"approve":false,"note":"Amount received was KES 50"}'
+        Add-Check -Label 'the operator rejects with a reason' -Expected 200 -Actual $rj.StatusCode
+        $yr2 = ((Invoke-Api -Method GET -Uri "$Api/reports?granularity=year" -Headers $ownerH).Body | ConvertFrom-Json)
+        if ($yr2.locked -eq $true -and $yr2.purchase.status -eq 'rejected' -and $yr2.purchase.note -eq 'Amount received was KES 50') { Write-Host 'PASS  the owner sees the reason'; $script:pass++ } else { Write-Host 'FAIL  rejection not shown'; $script:fail++ }
+        $rec = ((Invoke-Api -Method GET -Uri "$Api/operator/reports" -Headers $keyH).Body | ConvertFrom-Json).recent
+        if ($rec.Count -ge 2 -and ($rec | Where-Object { $_.status -eq 'rejected' -and $_.note -eq 'Amount received was KES 50' })) { Write-Host 'PASS  recent decisions include the rejection with its note'; $script:pass++ } else { Write-Host 'FAIL  recent list wrong'; $script:fail++ }
+    }
+    $newKeyOut = (& node $op set-key --apply 2>&1 | Out-String)
+    $newKey = if ($newKeyOut -match '([A-Z2-9]{4}(-[A-Z2-9]{4}){5})') { $Matches[1] } else { $null }
+    Add-Check -Label 'after a new key is set, the old one stops working' -Expected 401 -Actual (Invoke-Api -Method GET -Uri "$Api/operator/reports" -Headers $keyH).StatusCode
+    Add-Check -Label '...and the new one works' -Expected 200 -Actual (Invoke-Api -Method GET -Uri "$Api/operator/reports" -Headers @{ 'x-operator-key' = $newKey }).StatusCode
+    # last: repeated wrong keys are locked out (this also locks the correct key out for 15 minutes from this address)
+    $codes = @(); 1..6 | ForEach-Object { $codes += (Invoke-Api -Method GET -Uri "$Api/operator/reports" -Headers $wrongH).StatusCode }
+    if ($codes[0] -eq 401 -and $codes[5] -eq 429) { Write-Host "PASS  repeated wrong keys are locked out (statuses: $($codes -join ','))"; $script:pass++ } else { Write-Host "FAIL  no lockout (statuses: $($codes -join ','))"; $script:fail++ }
+    Add-Check -Label 'while locked out even the right key waits' -Expected 429 -Actual (Invoke-Api -Method GET -Uri "$Api/operator/reports" -Headers @{ 'x-operator-key' = $newKey }).StatusCode
+} else {
+    Write-Host 'SKIP  operator page key checks (set ADMIN_DATABASE_URL to run them)'
+}
+
+Write-Host ''
 Write-Host '==================================================='
 Write-Host "  $script:pass passed, $script:fail failed"
 Write-Host '==================================================='

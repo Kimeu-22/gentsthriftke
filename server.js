@@ -51,7 +51,7 @@ const pool = new Pool({
   ssl: process.env.PGSSL === 'require' ? { rejectUnauthorized: false } : undefined,
 });
 
-const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' } });
+const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, trustProxy: true });
 
 /* -------------------------------------------------------------- phone app */
 // Keep the phone UI on the same origin as the API. That avoids CORS entirely
@@ -659,6 +659,56 @@ app.post('/reports/purchase', { preHandler: [app.auth, app.ownerOnly] }, withErr
     return rows[0].r;
   });
 }));
+
+/* Operator page: approve or reject the KES 100 day-pass payments from a phone.
+ * This is for the app operator only (not shop owners). Everything is guarded by one long secret key,
+ * sent in the x-operator-key header and checked again inside the database (18_operator_web.sql); only its
+ * bcrypt hash is stored. The API still never holds the admin database URL. Wrong keys are throttled by
+ * address, and every answer is marked no-store so nothing about payments is cached. */
+app.get('/operator', async (req, reply) => {
+  try {
+    const html = await readFile(path.join(__dirname, 'operator.html'), 'utf8');
+    return reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex, nofollow').send(html);
+  } catch (e) {
+    req.log.error(e, 'operator page is missing');
+    return reply.code(404).send({ error: 'Operator page is not installed' });
+  }
+});
+
+async function withOperatorKey(req, reply, fn) {
+  reply.header('Cache-Control', 'no-store');
+  const who = `operator:${req.ip}`;
+  const wait = throttle(who);
+  if (wait) return reply.code(429).send({ error: `Too many wrong keys. Wait ${Math.ceil(wait / 60)} minutes.` });
+  const key = req.headers['x-operator-key'];
+  if (typeof key !== 'string' || key.length < 8 || key.length > 80) {
+    noteFailure(who);
+    return reply.code(401).send({ error: 'Enter the operator key' });
+  }
+  try {
+    const out = await fn(key);
+    attempts.delete(who);
+    return out;
+  } catch (e) {
+    if (e.code === '42501') { noteFailure(who); return reply.code(401).send({ error: 'That operator key was not accepted' }); }
+    req.log.error(e);
+    const h = toHttp(e);
+    return reply.code(h.status).send({ error: h.message });
+  }
+}
+
+app.get('/operator/reports', async (req, reply) =>
+  withOperatorKey(req, reply, async key => (await pool.query('SELECT sp_operator_report_list($1::text) AS r', [key])).rows[0].r));
+
+app.post('/operator/reports/:id', async (req, reply) => {
+  if (!UUID.test(req.params.id)) return reply.code(400).send({ error: 'That payment is not valid' });
+  const approve = req.body?.approve;
+  const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : '';
+  if (typeof approve !== 'boolean') return reply.code(400).send({ error: 'Say whether to approve or reject' });
+  if (!approve && !note) return reply.code(400).send({ error: 'Say why it is being rejected' });
+  return withOperatorKey(req, reply, async key =>
+    (await pool.query('SELECT sp_operator_report_decide($1::text, $2::uuid, $3::boolean, $4::text) AS r', [key, req.params.id, approve, note || null])).rows[0].r);
+});
 
 /* Shop settings: report email, opening float, opening/closing time, trading days.
  * Owners are read-only on the shop table, so a change goes through the

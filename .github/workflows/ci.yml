@@ -58,6 +58,11 @@ jobs:
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_paywall.sql 2>&1 | tee paywall.out
           if grep -q "FAIL" paywall.out; then echo "paid-report tests failed"; exit 1; fi
 
+      - name: Operator page SQL tests (rolled back, fails on any FAIL line)
+        run: |
+          psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_operator.sql 2>&1 | tee operator.out
+          if grep -q "FAIL" operator.out; then echo "operator tests failed"; exit 1; fi
+
       - name: Start server
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
