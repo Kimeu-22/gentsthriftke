@@ -570,6 +570,7 @@
     let manageProducts = [];
     let cart = new Map();
     let currentTab = 'sell';
+    let settingsReturnTab = 'sell';   // the tab Shop settings was opened from; Save goes back to it
     let shiftOpen = false;
     let search = '';
     let customerName = '';
@@ -1341,6 +1342,14 @@
     /* ---------- Shop settings (owner only, opened from the account menu) ---------- */
     const DAY_NAMES = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [7, 'Sun']];
 
+    // Back to the tab Shop settings was opened from (Sell if it was never opened from one).
+    function leaveSettings() {
+      currentTab = settingsReturnTab || 'sell';
+      window.scrollTo({ top: 0 });
+      renderTabs(sync.session?.staff?.role);
+      render();
+    }
+
     async function renderSettings() {
       const role = sync.session?.staff?.role;
       if (role !== 'owner') {   // e.g. an attendant signed in after the owner left Settings open
@@ -1394,6 +1403,7 @@
             trading_days: chosen,
           });
           toast('Settings saved.');
+          leaveSettings();
         } catch (error) {
           if (!(error instanceof AuthExpiredError)) toast(error.message);
         } finally {
@@ -1651,6 +1661,7 @@
     $('#shop-settings').onclick = () => {
       setMenuOpen(false);
       if (sync.session?.staff?.role !== 'owner') return;
+      if (currentTab !== 'settings') settingsReturnTab = currentTab;
       currentTab = 'settings';
       basketOpen = false;
       document.body.classList.remove('basket-open');
