@@ -353,10 +353,43 @@ export class SyncClient {
     return this.authRequest('/shop/settings', { method: 'PUT', body: JSON.stringify(settings) });
   }
 
-  requireOwnerOnline() {
+  // Cash leaving the till (bank drop, supplier, bill, other). Queued like a sale, so
+  // it works offline and replays safely. Both roles can record one; only the owner
+  // can read the list. Refunds are not recorded here: they come from voiding a sale.
+  async recordCashOut({ amount, reason, note }) {
+    return this.queue({
+      type: 'cash_out',
+      amount: Number(amount),
+      reason,
+      note: note || null,
+      occurred_at: new Date().toISOString(),
+    });
+  }
+
+  // Void a sale (owner only, online only, never queued). refundCash is the cash
+  // handed back from the till, or null when nothing was refunded.
+  async voidSale(saleId, { reason, refundCash = null }) {
+    this.requireOwnerOnline('Voiding a sale needs a connection');
+    return this.authRequest(`/sales/${encodeURIComponent(saleId)}/void`, {
+      method: 'POST',
+      body: JSON.stringify({ reason, refund_cash: refundCash }),
+    });
+  }
+
+  async daySales(date) {
+    this.requireOwnerOnline('The day sales list needs a connection');
+    return this.authRequest(`/day/sales${date ? `?date=${encodeURIComponent(date)}` : ''}`);
+  }
+
+  async dayCashOuts(date) {
+    this.requireOwnerOnline('The cash-out list needs a connection');
+    return this.authRequest(`/day/cash-out${date ? `?date=${encodeURIComponent(date)}` : ''}`);
+  }
+
+  requireOwnerOnline(needs = 'Settings need a connection') {
     if (this.session?.staff?.role !== 'owner') throw new Error('Only the owner can do that');
     if (!navigator.onLine) {
-      const error = new Error('You are offline. Settings need a connection.');
+      const error = new Error(`You are offline. ${needs}.`);
       error.isNetworkError = true;
       throw error;
     }
