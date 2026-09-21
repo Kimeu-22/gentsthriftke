@@ -366,6 +366,26 @@ export class SyncClient {
     });
   }
 
+  // The evening count of the till, by whoever closes the day. Queued like a sale, so it
+  // works offline and replays safely. The server tells the phone nothing back except
+  // "recorded": expected cash and variance are for the owner only.
+  async recordDayCount(countedCash) {
+    return this.queue({
+      type: 'day_count',
+      counted_cash: Number(countedCash),
+      occurred_at: new Date().toISOString(),
+    });
+  }
+
+  // Owner only, online only: enter or correct the count for a day (default: today).
+  async ownerCountDay(date, countedCash) {
+    this.requireOwnerOnline('Saving the count needs a connection');
+    return this.authRequest('/day/count', {
+      method: 'POST',
+      body: JSON.stringify({ date: date || null, counted_cash: countedCash }),
+    });
+  }
+
   // Void a sale (owner only, online only, never queued). refundCash is the cash
   // handed back from the till, or null when nothing was refunded.
   async voidSale(saleId, { reason, refundCash = null }) {

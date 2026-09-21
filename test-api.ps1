@@ -564,6 +564,52 @@ else { Write-Host "FAIL  sale not shown as voided: $($afterList.Body)"; $script:
 
 
 Write-Host ''
+Write-Host '=== the evening day count ==='
+$dcId = [guid]::NewGuid().ToString()
+$dcBody = @{ operations = @(@{ type = 'day_count'; client_uuid = $dcId; counted_cash = 400; occurred_at = (Get-Date).ToUniversalTime().ToString('o') }) } | ConvertTo-Json -Depth 10
+$dc1 = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $dcBody
+if ($dc1.StatusCode -eq 200 -and ($dc1.Body | ConvertFrom-Json).results[0].ok -eq $true -and ($dc1.Body | ConvertFrom-Json).results[0].recorded -eq $true) { Write-Host 'PASS  attendant records the count'; $script:pass++ }
+else { Write-Host "FAIL  count rejected: $($dc1.Body)"; $script:fail++ }
+if ($dc1.Body -notmatch 'variance|expected|counted_cash|opening_float') { Write-Host 'PASS  the attendant is told nothing but "recorded"'; $script:pass++ }
+else { Write-Host "FAIL  the response leaks figures: $($dc1.Body)"; $script:fail++ }
+$dcReplay = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $dcBody
+if ($dcReplay.StatusCode -eq 200 -and ($dcReplay.Body | ConvertFrom-Json).results[0].ok -eq $true) { Write-Host 'PASS  replaying the same count is harmless'; $script:pass++ }
+else { Write-Host "FAIL  count replay failed: $($dcReplay.Body)"; $script:fail++ }
+$dcAgain = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body (@{ operations = @(@{ type = 'day_count'; client_uuid = [guid]::NewGuid().ToString(); counted_cash = 999; occurred_at = (Get-Date).ToUniversalTime().ToString('o') }) } | ConvertTo-Json -Depth 10)
+if ($dcAgain.StatusCode -eq 200 -and ($dcAgain.Body | ConvertFrom-Json).results[0].ok -eq $false -and $dcAgain.Body -match 'already been counted') { Write-Host 'PASS  a second count by the attendant is refused in plain words'; $script:pass++ }
+else { Write-Host "FAIL  second count not refused: $($dcAgain.Body)"; $script:fail++ }
+$dcNeg = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body (@{ operations = @(@{ type = 'day_count'; client_uuid = [guid]::NewGuid().ToString(); counted_cash = -1; occurred_at = (Get-Date).ToUniversalTime().ToString('o') }) } | ConvertTo-Json -Depth 10)
+if ($dcNeg.StatusCode -eq 200 -and ($dcNeg.Body | ConvertFrom-Json).results[0].ok -eq $false) { Write-Host 'PASS  a negative count is refused'; $script:pass++ }
+else { Write-Host "FAIL  negative count accepted: $($dcNeg.Body)"; $script:fail++ }
+Add-Check -Label 'attendant cannot use the owner count route' -Expected 403 -Actual (Invoke-Api -Method POST -Uri "$Api/day/count" -Headers $attH -Body '{"counted_cash":1}').StatusCode
+$dc = Get-Day
+if ($dc -and $null -ne $dc.count -and [double]$dc.count.counted_cash -eq 400 -and $dc.count.counted_by_name) { Write-Host 'PASS  the owner sees the attendant''s count and who entered it'; $script:pass++ }
+else { Write-Host "FAIL  count not visible to the owner: $($dc.count | ConvertTo-Json -Compress)"; $script:fail++ }
+if ($dc -and $null -ne $dc.count -and [math]::Abs([double]$dc.count.variance - (400 - [double]$dc.cash.expected)) -lt 0.005) { Write-Host 'PASS  variance = counted - expected'; $script:pass++ }
+else { Write-Host "FAIL  variance wrong: $($dc | ConvertTo-Json -Compress -Depth 6)"; $script:fail++ }
+Add-Check -Label 'owner corrects the count' -Expected 200 -Actual (Invoke-Api -Method POST -Uri "$Api/day/count" -Headers $ownerH -Body '{"counted_cash":450}').StatusCode
+$dc2 = Get-Day
+if ($dc2 -and [double]$dc2.count.counted_cash -eq 450 -and [math]::Abs([double]$dc2.count.variance - (450 - [double]$dc2.cash.expected)) -lt 0.005) { Write-Host 'PASS  the corrected count and variance are shown'; $script:pass++ }
+else { Write-Host "FAIL  correction not shown: $($dc2.count | ConvertTo-Json -Compress)"; $script:fail++ }
+Add-Check -Label 'owner count: negative refused'   -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/day/count" -Headers $ownerH -Body '{"counted_cash":-1}').StatusCode
+Add-Check -Label 'owner count: blank refused'      -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/day/count" -Headers $ownerH -Body '{"counted_cash":""}').StatusCode
+Add-Check -Label 'owner count: garbage date refused' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/day/count" -Headers $ownerH -Body '{"date":"2026-02-30","counted_cash":10}').StatusCode
+Add-Check -Label 'owner count: a far-future day refused' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/day/count" -Headers $ownerH -Body '{"date":"2100-01-01","counted_cash":10}').StatusCode
+Add-Check -Label 'owner count: a day over 60 days old refused' -Expected 400 -Actual (Invoke-Api -Method POST -Uri "$Api/day/count" -Headers $ownerH -Body '{"date":"2001-01-01","counted_cash":10}').StatusCode
+# a cash out entered after the count is flagged for the owner
+$lateBody = @{ operations = @(@{ type = 'cash_out'; client_uuid = [guid]::NewGuid().ToString(); amount = 5; reason = 'other'; note = 'after the count'; occurred_at = (Get-Date).ToUniversalTime().ToString('o') }) } | ConvertTo-Json -Depth 10
+$null = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $lateBody
+$outs2 = Invoke-Api -Method GET -Uri "$Api/day/cash-out" -Headers $ownerH
+if ($outs2.StatusCode -eq 200) {
+    $rows2 = ($outs2.Body | ConvertFrom-Json).rows
+    $late = @($rows2 | Where-Object { $_.note -eq 'after the count' })
+    $early = @($rows2 | Where-Object { $_.note -eq 'api test' })
+    if ($late.Count -eq 1 -and $late[0].after_count -eq $true -and $early.Count -eq 1 -and $early[0].after_count -eq $false) { Write-Host 'PASS  a cash out after the count is flagged, an earlier one is not'; $script:pass++ }
+    else { Write-Host "FAIL  after_count flags wrong: $($outs2.Body)"; $script:fail++ }
+}
+else { Write-Host "FAIL  cash-out list unavailable: $($outs2.Body)"; $script:fail++ }
+
+Write-Host ''
 Write-Host '==================================================='
 Write-Host "  $script:pass passed, $script:fail failed"
 Write-Host '==================================================='

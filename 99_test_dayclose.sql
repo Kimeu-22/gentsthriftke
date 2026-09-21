@@ -312,6 +312,97 @@ EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'PASS  W owner cannot void a shop Z sale
 RESET ROLE;
 DROP FUNCTION dcs(date, text);
 
+\echo ''
+\echo '=== 2c  day count and variance ======================================'
+\echo '    today in shop Z (from the 2b steps): float 1000 + voided cash 700 - cash out 450 = 1250'
+
+RESET ROLE;
+\echo '    --- the attendant counts the till; nothing but "recorded" comes back ---'
+SELECT set_config('app.staff_id', :'za', true);
+SET LOCAL ROLE gt_attendant;
+SELECT t('attendant count returns exactly one key',
+         (SELECT count(*) FROM jsonb_object_keys(sp_record_day_count('e3000000-0000-4000-8000-000000000001', 1150))), 1);
+SELECT t('...and it is "recorded"',
+         (sp_record_day_count('e3000000-0000-4000-8000-000000000001', 1150)->>'recorded' = 'true')::int, 1);
+DO $$ BEGIN
+  PERFORM sp_record_day_count(gen_random_uuid(), 900);
+  RAISE NOTICE 'FAIL  attendant counted the same day twice';
+EXCEPTION WHEN raise_exception THEN RAISE NOTICE 'PASS  a second count by the attendant is refused'; END $$;
+DO $$ BEGIN
+  PERFORM sp_record_day_count(gen_random_uuid(), 100, now(), '2026-03-10');
+  RAISE NOTICE 'FAIL  attendant chose a day';
+EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'PASS  an attendant cannot pick the day'; END $$;
+DO $$ BEGIN
+  PERFORM sp_record_day_count(gen_random_uuid(), 100, now() - interval '3 days');
+  RAISE NOTICE 'FAIL  attendant counted a 3-day-old day';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS  an attendant cannot count an old day'; END $$;
+DO $$ BEGIN
+  PERFORM sp_record_day_count(gen_random_uuid(), -5, now() - interval '1 day');
+  RAISE NOTICE 'FAIL  negative count accepted';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS  a negative count is refused'; END $$;
+DO $$ BEGIN
+  PERFORM 1 FROM shop_day;
+  RAISE NOTICE 'FAIL  attendant read shop_day';
+EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'PASS  attendant cannot read the counts table'; END $$;
+DO $$ BEGIN
+  PERFORM fn_day_core(current_shop(), NULL);
+  RAISE NOTICE 'FAIL  attendant ran fn_day_core';
+EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'PASS  attendant cannot run fn_day_core'; END $$;
+RESET ROLE;
+SELECT t('the count was stored once, as the attendant''s',
+         (SELECT count(*) FROM shop_day WHERE shop_id = :'sz' AND counted_cash = 1150 AND counted_by = :'za'), 1);
+SELECT t('...on today''s Nairobi date',
+         (SELECT (day = (now() AT TIME ZONE 'Africa/Nairobi')::date)::int FROM shop_day WHERE shop_id = :'sz' AND counted_cash = 1150), 1);
+
+\echo '    --- the owner sees the variance ---'
+SELECT set_config('app.staff_id', :'zo', true);
+SET LOCAL ROLE gt_owner;
+SELECT t('expected today = 1000 + 700 - 450',       (fn_day_summary(NULL)->'cash'->>'expected')::numeric, 1250);
+SELECT t('counted cash shown to the owner',         (fn_day_summary(NULL)->'count'->>'counted_cash')::numeric, 1150);
+SELECT t('variance = 1150 - 1250',                  (fn_day_summary(NULL)->'count'->>'variance')::numeric, -100);
+SELECT t('counted by the attendant',                (fn_day_summary(NULL)->'count'->>'counted_by_name' = 'Z Attendant')::int, 1);
+SELECT t('a day never counted has a null count',    (jsonb_typeof(fn_day_summary('2026-03-15')->'count') = 'null')::int, 1);
+SELECT t('10 Mar figures unchanged by the refactor', (fn_day_summary('2026-03-10')->'cash'->>'expected')::numeric, 700);
+SELECT t('10 Mar sales total unchanged',            (fn_day_summary('2026-03-10')->'sales'->>'total')::numeric, 3500);
+SELECT t('timezone is reported from the shop',      (fn_day_summary('2026-03-10')->>'timezone' = 'Africa/Nairobi')::int, 1);
+
+\echo '    --- the owner corrects a count (audited) and counts other days ---'
+SELECT sp_record_day_count(gen_random_uuid(), 1200);
+SELECT t('recount: variance = 1200 - 1250',         (fn_day_summary(NULL)->'count'->>'variance')::numeric, -50);
+SELECT sp_record_day_count(gen_random_uuid(), 1250,  now(), (now() AT TIME ZONE 'Africa/Nairobi')::date);
+SELECT t('a matching count has zero variance',      (fn_day_summary(NULL)->'count'->>'variance')::numeric, 0);
+SELECT sp_record_day_count(gen_random_uuid(), 1000, now(), (now() AT TIME ZONE 'Africa/Nairobi')::date - 1);
+SELECT t('a quiet day: expected = float, variance 0',
+         (fn_day_summary((now() AT TIME ZONE 'Africa/Nairobi')::date - 1)->'count'->>'variance')::numeric, 0);
+DO $$ BEGIN
+  PERFORM sp_record_day_count(gen_random_uuid(), 700, now(), '2026-03-10');
+  RAISE NOTICE 'FAIL  owner counted a day 6 months old';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS  even the owner cannot count a day older than 60 days'; END $$;
+DO $$ BEGIN
+  PERFORM sp_record_day_count(gen_random_uuid(), 700, now(), (now() AT TIME ZONE 'Africa/Nairobi')::date + 1);
+  RAISE NOTICE 'FAIL  owner counted tomorrow';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS  a future day cannot be counted'; END $$;
+RESET ROLE;
+SELECT t('two corrections wrote two RECOUNT audit rows',
+         (SELECT count(*) FROM audit_log WHERE table_name = 'shop_day' AND action = 'RECOUNT' AND row_id LIKE :'sz' || ':%'), 2);
+-- older days: counts seeded directly (the 60-day rule only limits the function)
+INSERT INTO shop_day (shop_id, day, counted_cash, counted_by, counted_at) VALUES
+  (:'sz', '2026-03-10', 700,  :'zo', now()),
+  (:'sz', '2026-03-09', 1900, :'zo', now());
+SELECT set_config('app.staff_id', :'zo', true);
+SET LOCAL ROLE gt_owner;
+SELECT t('10 Mar counted 700 against expected 700: variance 0', (fn_day_summary('2026-03-10')->'count'->>'variance')::numeric, 0);
+SELECT t('9 Mar counted 1900 against expected 1800: variance +100', (fn_day_summary('2026-03-09')->'count'->>'variance')::numeric, 100);
+RESET ROLE;
+
+\echo '    --- shop W cannot see shop Z''s counts ---'
+SELECT set_config('app.staff_id', :'wo', true);
+SET LOCAL ROLE gt_owner;
+SELECT t('W owner reads no count rows',             (SELECT count(*) FROM shop_day), 0);
+SELECT t('fn_day_core on shop Z gives W nothing',   (fn_day_core(:'sz', NULL) IS NULL)::int, 1);
+SELECT t('W today has no count',                    (jsonb_typeof(fn_day_summary(NULL)->'count') = 'null')::int, 1);
+RESET ROLE;
+
 ROLLBACK;
 \echo ''
 \echo 'Rolled back. The database is exactly as it was.'
