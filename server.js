@@ -681,6 +681,37 @@ app.put('/shop/settings', { preHandler: [app.auth, app.ownerOnly] }, withErrors(
     [email || null, flt, b.open_time, b.close_time, days])).rows[0].s);
 }));
 
+/* Shop logo (16_shop_logo.sql). Stored in Postgres; the browser shrinks the picture before
+ * upload. PNG, JPEG or WebP only (never SVG: it can carry scripts). This route alone sets a
+ * 400 KB body limit, since a 256 KB image is about 350 KB of base64. Reading it is open to
+ * every signed-in role of the shop (it is branding); changing it is owner only. */
+const LOGO_MAX = 256 * 1024;
+const LOGO_TYPES = {
+  'image/png':  b => b.length > 8  && b.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')),
+  'image/jpeg': b => b.length > 3  && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/webp': b => b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP',
+};
+
+app.get('/shop/logo', { preHandler: [app.auth] }, withErrors(async (req, reply) =>
+  asStaff(req.staff, async c => {
+    reply.header('Cache-Control', 'private, no-cache');
+    return (await c.query('SELECT fn_shop_logo() AS logo')).rows[0].logo;
+  })));
+
+app.put('/shop/logo', { preHandler: [app.auth, app.ownerOnly], bodyLimit: 400_000 }, withErrors(async (req, reply) => {
+  const type = req.body?.content_type;
+  const b64 = req.body?.data_base64;
+  if (typeof type !== 'string' || !LOGO_TYPES[type]) return reply.code(400).send({ error: 'Use a PNG, JPEG or WebP picture' });
+  if (typeof b64 !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return reply.code(400).send({ error: 'That picture could not be read' });
+  const buf = Buffer.from(b64, 'base64');
+  if (buf.length > LOGO_MAX) return reply.code(400).send({ error: 'That picture is too big. Choose a smaller one' });
+  if (!LOGO_TYPES[type](buf)) return reply.code(400).send({ error: `That file is not a real ${type.split('/')[1].toUpperCase()} picture` });
+  return asStaff(req.staff, async c => (await c.query('SELECT sp_set_shop_logo($1, $2) AS r', [type, buf])).rows[0].r);
+}));
+
+app.delete('/shop/logo', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) =>
+  asStaff(req.staff, async c => (await c.query('SELECT sp_remove_shop_logo() AS r')).rows[0].r)));
+
 app.post('/sales/:id/void', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const reason = (req.body?.reason || '').trim();
   if (!reason) return reply.code(400).send({ error: 'Say why it is being voided' });
