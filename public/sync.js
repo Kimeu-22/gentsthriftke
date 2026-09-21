@@ -377,6 +377,14 @@ export class SyncClient {
     });
   }
 
+  // Owner-only, online-only: one report period. granularity is 'day' | 'week' | 'month';
+  // date is any YYYY-MM-DD inside the period (default today, in the shop's timezone).
+  async reports(granularity, date) {
+    this.requireOwnerOnline('Reports need a connection');
+    const q = `?granularity=${encodeURIComponent(granularity)}${date ? `&date=${encodeURIComponent(date)}` : ''}`;
+    return this.authRequest(`/reports${q}`);
+  }
+
   // Owner only, online only: enter or correct the count for a day (default: today).
   async ownerCountDay(date, countedCash) {
     this.requireOwnerOnline('Saving the count needs a connection');

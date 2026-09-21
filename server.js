@@ -623,6 +623,29 @@ app.post('/day/count', { preHandler: [app.auth, app.ownerOnly] }, withErrors(asy
   });
 }));
 
+/* Owner reports (15_reports.sql). Everything is computed and gated by fn_report,
+ * which is granted to gt_owner alone; NULL means the database refused the caller.
+ * Quarter/half/year arrive later with the paywall, so they are refused here in plain words. */
+const REPORT_NOW   = ['day', 'week', 'month'];
+const REPORT_LATER = ['quarter', 'half', 'year'];
+app.get('/reports', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  const g = req.query?.granularity;
+  const date = req.query?.date ?? null;
+  if (typeof g !== 'string' || ![...REPORT_NOW, ...REPORT_LATER].includes(g)) {
+    return reply.code(400).send({ error: 'Pick day, week or month' });
+  }
+  if (REPORT_LATER.includes(g)) {
+    return reply.code(400).send({ error: 'Quarter, half-year and year reports are not available yet' });
+  }
+  if (date !== null && !validDay(date)) return reply.code(400).send({ error: 'Enter the date as YYYY-MM-DD' });
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(`SELECT fn_report($1::text, $2::date) AS report`, [g, date]);
+    if (!rows[0]?.report) return reply.code(403).send({ error: 'Only the owner can do that' });
+    reply.header('Cache-Control', 'no-store');
+    return rows[0].report;
+  });
+}));
+
 /* Shop settings: report email, opening float, opening/closing time, trading days.
  * Owners are read-only on the shop table, so a change goes through the
  * owner-only function sp_update_shop_settings (12_shop_settings.sql), which

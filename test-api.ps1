@@ -609,6 +609,33 @@ if ($outs2.StatusCode -eq 200) {
 }
 else { Write-Host "FAIL  cash-out list unavailable: $($outs2.Body)"; $script:fail++ }
 
+Write-Host ''; Write-Host '=== reports ==='
+Add-Check -Label 'reports need a token' -Expected 401 -Actual (Invoke-Api -Method GET -Uri "$Api/reports?granularity=month").StatusCode
+Add-Check -Label 'attendant is refused the reports' -Expected 403 -Actual (Invoke-Api -Method GET -Uri "$Api/reports?granularity=month" -Headers $attH).StatusCode
+$rep = Invoke-Api -Method GET -Uri "$Api/reports?granularity=month&date=2026-08-15" -Headers $ownerH
+Add-Check -Label 'owner reads the month report' -Expected 200 -Actual $rep.StatusCode
+if ($rep.StatusCode -eq 200) {
+    $r = $rep.Body | ConvertFrom-Json
+    if ($r.sales.count -eq 12 -and [double]$r.sales.total -eq 19800 -and [double]$r.profit.gross -eq 7900 -and [double]$r.profit.bills_accrued -eq 57100 -and [double]$r.profit.net_savings -eq -49200) { Write-Host 'PASS  August matches the seed figures'; $script:pass++ }
+    else { Write-Host "FAIL  August figures wrong: $($rep.Body)"; $script:fail++ }
+    if ($r.stock.sale_lines_without_movement -eq 0 -and $r.period.from -eq '2026-08-01' -and $r.period.to -eq '2026-08-31') { Write-Host 'PASS  stock check and period edges'; $script:pass++ }
+    else { Write-Host "FAIL  stock/period wrong"; $script:fail++ }
+    if ($rep.Body -notmatch 'customer_phone|data_uri|data_base64') { Write-Host 'PASS  report carries no phone numbers or logo data'; $script:pass++ }
+    else { Write-Host 'FAIL  report leaks phone or logo data'; $script:fail++ }
+}
+Add-Check -Label 'owner reads the day report'  -Expected 200 -Actual (Invoke-Api -Method GET -Uri "$Api/reports?granularity=day" -Headers $ownerH).StatusCode
+$wk = Invoke-Api -Method GET -Uri "$Api/reports?granularity=week&date=2026-03-04" -Headers $ownerH
+Add-Check -Label 'owner reads a week report' -Expected 200 -Actual $wk.StatusCode
+if ($wk.StatusCode -eq 200 -and ($wk.Body | ConvertFrom-Json).period.from -eq '2026-03-02') { Write-Host 'PASS  the week starts on Monday'; $script:pass++ } else { Write-Host 'FAIL  week does not start Monday'; $script:fail++ }
+foreach ($g in @('quarter','half','year','decade','')) {
+    Add-Check -Label "granularity '$g' is refused" -Expected 400 -Actual (Invoke-Api -Method GET -Uri "$Api/reports?granularity=$g" -Headers $ownerH).StatusCode
+}
+Add-Check -Label 'a missing granularity is refused' -Expected 400 -Actual (Invoke-Api -Method GET -Uri "$Api/reports" -Headers $ownerH).StatusCode
+foreach ($bad in @('not-a-date','2026-02-30','2026-13-01','')) {
+    Add-Check -Label "report garbage date '$bad' is refused" -Expected 400 -Actual (Invoke-Api -Method GET -Uri "$Api/reports?granularity=month&date=$bad" -Headers $ownerH).StatusCode
+}
+Add-Check -Label 'a future date is refused' -Expected 400 -Actual (Invoke-Api -Method GET -Uri "$Api/reports?granularity=day&date=2100-01-01" -Headers $ownerH).StatusCode
+
 Write-Host ''
 Write-Host '==================================================='
 Write-Host "  $script:pass passed, $script:fail failed"
