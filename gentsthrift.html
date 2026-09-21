@@ -333,6 +333,22 @@
     .dnote { color: var(--muted); font-size: 12.5px; margin: var(--s3) 0 0; }
     .dnote.warn { color: var(--warn); font-weight: 650; }
     .dactions { display: flex; margin-top: var(--s4); }
+    /* collapsible header: the whole title area is one button, with a one-line glance under it */
+    #day-card h2 { margin: 0; }
+    .day-head { display: flex; align-items: center; gap: var(--s3); width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--r-md); }
+    .day-head .grow { flex: 1 1 auto; min-width: 0; display: block; }
+    .day-head .eyebrow { display: block; font-family: var(--font-sans); }
+    .day-head .day-title { display: block; }
+    .day-glance { display: flex; flex-wrap: wrap; gap: 2px var(--s3); margin-top: 6px; font-family: var(--font-sans); letter-spacing: 0; line-height: 1.4; font-size: 13px; font-weight: 400; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+    .day-glance b { color: var(--ink); font-weight: 750; }
+    .day-chev { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: var(--r-pill); background: var(--paper-2); color: var(--ink-soft); transition: transform .25s ease; }
+    .day-chev svg { width: 18px; height: 18px; }
+    .day-open .day-chev { transform: rotate(180deg); }
+    .day-collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .25s ease; }
+    .day-open .day-collapse { grid-template-rows: 1fr; }
+    .day-inner { min-height: 0; overflow: hidden; }
+    .day-open .day-inner { padding-top: var(--s4); }
+    .day-body-top { display: flex; margin-bottom: var(--s3); }
     @media (max-width: 900px) { .daytoggle { width: 100%; } .daytoggle button { flex: 1; } .dactions .btn { width: 100%; } }
 
     /* ---------- shop settings ---------- */
@@ -1158,6 +1174,10 @@
 
     /* ---------- Day summary (owner only, top of the Money tab) ---------- */
     let dayWhich = 'today';   // 'today' | 'yesterday'
+    // The card starts folded so the Money tab stays short; a tap opens the day's activity.
+    // The choice is remembered on this phone only (never required, so storage can fail).
+    let dayOpen = (() => { try { return localStorage.getItem('gt-day-open') === '1'; } catch (error) { return false; } })();
+    const rememberDayOpen = () => { try { localStorage.setItem('gt-day-open', dayOpen ? '1' : '0'); } catch (error) {} };
     let dayLoadId = 0;        // drops a slow reply for a day the owner already toggled away from
 
     // Nairobi calendar day as YYYY-MM-DD (en-CA formats ISO-style). Nairobi has
@@ -1191,19 +1211,33 @@
       const card = $('#day-card');
       if (!card || sync.session?.staff?.role !== 'owner') return;   // attendants never request /day/summary
       const loadId = ++dayLoadId;
-      const paint = (inner) => {
-        card.innerHTML = `<div class="card-head"><div class="grow"><div class="eyebrow">Owner only</div><h2>Day summary</h2></div>
-          <div class="daytoggle" role="group" aria-label="Which day">
-            ${[['today', 'Today'], ['yesterday', 'Yesterday']].map(([id, label]) =>
-              `<button type="button" data-day="${id}" class="${dayWhich === id ? 'active' : ''}" aria-pressed="${dayWhich === id}">${label}</button>`).join('')}
-          </div></div>${inner}`;
+      const paint = (inner, glance = '') => {
+        card.classList.toggle('day-open', dayOpen);
+        card.innerHTML = `<h2><button type="button" class="day-head" id="day-head" aria-expanded="${dayOpen}" aria-controls="day-body">
+            <span class="grow"><span class="eyebrow">Owner only</span><span class="day-title">Day summary</span><span class="day-glance">${glance}</span></span>
+            <span class="day-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
+          </button></h2>
+          <div class="day-collapse" id="day-body" ${dayOpen ? '' : 'inert'}><div class="day-inner">
+            <div class="day-body-top"><div class="daytoggle" role="group" aria-label="Which day">
+              ${[['today', 'Today'], ['yesterday', 'Yesterday']].map(([id, label]) =>
+                `<button type="button" data-day="${id}" class="${dayWhich === id ? 'active' : ''}" aria-pressed="${dayWhich === id}">${label}</button>`).join('')}
+            </div></div>${inner}
+          </div></div>`;
+        // Fold / unfold in place (no repaint) so the height animates.
+        $('#day-head').onclick = () => {
+          dayOpen = !dayOpen;
+          rememberDayOpen();
+          card.classList.toggle('day-open', dayOpen);
+          $('#day-head').setAttribute('aria-expanded', String(dayOpen));
+          $('#day-body').toggleAttribute('inert', !dayOpen);
+        };
         card.querySelectorAll('[data-day]').forEach(button => button.onclick = () => {
           if (dayWhich === button.dataset.day) return;
           dayWhich = button.dataset.day;
           renderDayCard();
         });
       };
-      paint('<div class="skeleton"><i></i><i></i><i></i><i></i></div>');
+      paint('<div class="skeleton"><i></i><i></i><i></i><i></i></div>', '<span>Loading\u2026</span>');
 
       let s;
       let daySales;
@@ -1219,7 +1253,7 @@
         queued = await sync.queueCount();
       } catch (error) {
         if (loadId !== dayLoadId || error instanceof AuthExpiredError) return;
-        paint(`<div class="empty">${escapeHtml(error.message)}</div>`);   // offline gives a plain sentence
+        paint(`<div class="empty">${escapeHtml(error.message)}</div>`, '<span>Not available right now</span>');   // offline gives a plain sentence
         return;
       }
       if (loadId !== dayLoadId) return;
@@ -1230,13 +1264,20 @@
         ? `<p class="dnote warn">${escapeHtml(plural(queued, 'change', 'changes'))} on this phone ${queued === 1 ? 'is' : 'are'} still waiting to sync, so these figures may be incomplete.</p>`
         : '';
       if (!s.sales.count && !mi.all.total && !s.voids.count && !cash.cash_out_count && !s.count) {
-        paint(`<div class="empty">No sales or payments recorded for ${escapeHtml(dayLabel(s.date))}.</div>${pending}`);
+        paint(`<div class="empty">No sales or payments recorded for ${escapeHtml(dayLabel(s.date))}.</div>${pending}`, `<span>${escapeHtml(dayWhich === 'today' ? 'Today' : 'Yesterday')}</span><span>No activity</span>`);
         return;
       }
       const line = (label, value) => `<div class="dline"><span class="l">${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`;
       const methodRow = (label, key) => `<tr><td><span class="nm">${label}</span></td>
         <td class="t-num">${escapeHtml(plain(mi.new_sales[key]))}</td><td class="t-num">${escapeHtml(plain(mi.debts_collected[key]))}</td><td class="t-num">${escapeHtml(plain(mi.all[key]))}</td></tr>`;
       const top = s.items.top || [];
+      const varNum = s.count ? Number(s.count.variance) : null;
+      const glance = `<span>${escapeHtml(dayWhich === 'today' ? 'Today' : 'Yesterday')}</span>`
+        + `<span><b>${escapeHtml(money(s.sales.total))}</b> sales</span>`
+        + `<span><b>${escapeHtml(money(mi.all.total))}</b> in</span>`
+        + (s.count
+          ? `<span>Variance <b class="${varNum < 0 ? 't-neg' : varNum > 0 ? 't-pos' : ''}">${escapeHtml(money(varNum))}</b></span>`
+          : '<span>Not counted</span>');
       paint(`<div class="dayhead muted">${escapeHtml(dayLabel(s.date))} · Nairobi time</div>
         <div class="stat-grid">
           <div class="stat is-key"><span class="k">Sales</span><span class="v">${escapeHtml(money(s.sales.total))}</span><span class="s">${escapeHtml(plural(s.sales.count, 'sale', 'sales'))}</span></div>
@@ -1289,7 +1330,7 @@
             </div>
           </div>`).join('')}</div>` : '<div class="empty">No sales.</div>'}
         ${pending}
-        <div class="dactions"><a class="btn secondary" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text=${encodeURIComponent(daySummaryText(s))}">Share on WhatsApp</a></div>`);
+        <div class="dactions"><a class="btn secondary" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text=${encodeURIComponent(daySummaryText(s))}">Share on WhatsApp</a></div>`, glance);
       $('#owner-count').onclick = () => ownerCountFlow(s.date);
       card.querySelectorAll('[data-void]').forEach(button => button.onclick = () =>
         voidSaleFlow(button.dataset.void, Number(button.dataset.cash || 0)));
