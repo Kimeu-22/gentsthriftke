@@ -163,6 +163,26 @@ try {
   console.log('\nUAT database ready:');
   for (const r of rows) say(`${r.name}: ${r.staff} staff, ${r.products} products, ${r.sales} sales, ${r.shifts} shifts`);
   console.log('\nThe web service connects as gt_app with UAT_APP_DB_PASSWORD (unchanged by rebuilds).\n');
+
+  // The web service logs in through fn_authenticate_staff as gt_app, on its own connection,
+  // before any staff session exists. Prove that works right now, on a fresh gt_app connection
+  // (not this admin one), so a schema/grant problem is caught here with full diagnostics
+  // instead of surfacing later as an unexplained 500 from the running server.
+  const gtAppUrl = new URL(URL_); gtAppUrl.username = 'gt_app'; gtAppUrl.password = appPass;
+  const c3 = new pg.Client({ connectionString: gtAppUrl.toString(), ssl });
+  await c3.connect();
+  try {
+    await c3.query(`SELECT id, name, phone, role, shop_id FROM fn_authenticate_staff('0','0')`);
+    say('gt_app can call fn_authenticate_staff (login will work)');
+  } catch (e) {
+    const diag = await c3.query(`SELECT current_user, current_setting('search_path') AS search_path,
+        to_regprocedure('fn_authenticate_staff(text,text)') IS NOT NULL AS fn_visible,
+        has_function_privilege('fn_authenticate_staff(text,text)', 'EXECUTE') AS can_execute,
+        has_schema_privilege('public', 'USAGE') AS schema_usage`).catch(err => ({ rows: [{ diag_failed: err.message }] }));
+    die(`gt_app cannot call fn_authenticate_staff: ${e.message}\n  diagnostics: ${JSON.stringify(diag.rows[0])}`);
+  } finally {
+    await c3.end().catch(() => {});
+  }
 } catch (e) {
   die(`post-migration step failed: ${e.message}`);
 } finally {
