@@ -13,3 +13,7 @@ dist/
 coverage/
 *.sqlite
 npm-debug.log*
+
+# UAT: real UAT secrets live only in .env.uat (never committed); build scratch space
+.env.uat
+uat/.build/

@@ -19,7 +19,13 @@
     "test:api": "pwsh ./test-api.ps1",
     "import:excel": "node --env-file=.env import-excel.mjs",
     "backfill:sales-entry": "node --env-file=.env backfill-sales-entry.mjs",
-    "operator:reports": "node --env-file=.env operator-reports.mjs"
+    "operator:reports": "node --env-file=.env operator-reports.mjs",
+    "uat:start": "node --env-file=.env.uat server.js",
+    "uat:db:check": "node --env-file=.env.uat uat/build-db.mjs --check",
+    "uat:db:init": "node --env-file=.env.uat uat/build-db.mjs --init",
+    "uat:db:reset": "node --env-file=.env.uat uat/build-db.mjs --yes",
+    "uat:import:excel": "node --env-file=.env.uat uat/import-excel.mjs",
+    "uat:test": "node uat/smoke-test.mjs"
   },
   "engines": {
     "node": ">=20.6"

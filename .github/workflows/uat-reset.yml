@@ -1,0 +1,49 @@
+name: UAT reset
+
+# Wipes the UAT / demo database and rebuilds it with fresh demo data dated to today.
+# Runs nightly at 00:30 Nairobi time and on demand ("Run workflow" in the Actions tab),
+# e.g. right before a client demo. It only ever touches the database in the `uat`
+# environment's secrets, and uat/build-db.mjs refuses anything without the UAT marker.
+#
+# One-time setup (GitHub > Settings > Environments > New environment "uat"):
+#   secrets: UAT_ADMIN_DATABASE_URL, UAT_APP_DB_PASSWORD, UAT_OPERATOR_KEY
+#   variables: PROTECTED_DB_HOSTS (the LIVE Neon host), UAT_URL (https://<uat-service>.onrender.com)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 21 * * *'   # 21:30 UTC = 00:30 EAT
+
+concurrency:
+  group: uat-reset
+  cancel-in-progress: false
+
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    environment: uat
+    env:
+      APP_ENV: uat
+      UAT_ADMIN_DATABASE_URL: ${{ secrets.UAT_ADMIN_DATABASE_URL }}
+      UAT_APP_DB_PASSWORD: ${{ secrets.UAT_APP_DB_PASSWORD }}
+      UAT_OPERATOR_KEY: ${{ secrets.UAT_OPERATOR_KEY }}
+      PROTECTED_DB_HOSTS: ${{ vars.PROTECTED_DB_HOSTS }}
+      PGSSL: require
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci
+      - name: Safety checks only
+        run: node uat/build-db.mjs --check
+      - name: Rebuild UAT database
+        run: node uat/build-db.mjs --yes
+      - name: UAT answers as UAT
+        if: vars.UAT_URL != ''
+        run: |
+          for i in {1..30}; do
+            if curl -s "${{ vars.UAT_URL }}/health" | grep -q '"env":"uat"'; then echo "UAT is up"; exit 0; fi
+            sleep 5
+          done
+          echo "UAT did not answer as UAT"; exit 1

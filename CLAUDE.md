@@ -51,3 +51,10 @@ Feature branch off `main` → push → open PR → wait for CI (`.github/workflo
 - Don't add permissive CORS — same-origin serving is why there is none today.
 - Don't store credentials or connection strings in frontend code, commits, or chat; `DATABASE_URL` (`gt_app`, restricted) and `ADMIN_DATABASE_URL` (owner, DDL/import-excel only) are both real secrets and `server.js` must never use the admin one.
 - Before any destructive database change (reset, bulk update against Neon), ask first — Neon holds real shop data, not just dev fixtures.
+
+## UAT / demo environment
+
+A separate UAT copy (sales demos, onboarding, training) runs this same code with `APP_ENV=uat` on its own Render service and its **own Neon project**. See `UAT.md`. Rules for changes:
+- Anything UAT-only goes behind `ENV.isUat` (`lib/environment.js`); with `APP_ENV` unset, production must behave byte-for-byte as before.
+- The UAT database is built only by `uat/build-db.mjs` (real `migrate.mjs` + migrations minus `04_seed.sql`, then `uat/sql/uat_marker.sql` and `uat/sql/demo_seed.sql`). New migrations therefore reach UAT on the next `npm run uat:db:reset`; if a migration changes a procedure the demo seed calls, update `uat/sql/demo_seed.sql` in the same PR (CI's `uat` job will fail otherwise).
+- UAT tools read `UAT_ADMIN_DATABASE_URL` only, never `ADMIN_DATABASE_URL`. Never weaken the safety checks in `lib/environment.js` / `uat/build-db.mjs`.
