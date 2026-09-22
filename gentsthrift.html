@@ -1375,6 +1375,12 @@
                 <input type="text" inputmode="decimal" placeholder="Amount (KES)" aria-label="Amount received">
                 <button class="btn secondary" data-pay="${row.sale_id}" data-balance="${row.balance}">Record payment</button>
               </div>
+              <button type="button" class="linkbtn waive-toggle" data-waive-toggle="${row.sale_id}">Was this a discount, not a debt?</button>
+              <div class="pay-form waive-form" data-waive-form="${row.sale_id}" hidden>
+                <input type="text" inputmode="decimal" placeholder="Amount (KES)" aria-label="Amount to clear as a discount" value="${escapeHtml(String(row.balance))}">
+                <input type="text" placeholder="Reason (required)" aria-label="Reason">
+                <button class="btn secondary" data-waive="${row.sale_id}" data-balance="${row.balance}">Clear as discount</button>
+              </div>
             </div>`).join('')}</div>` : '<div class="empty">No outstanding debts.</div>' })}
 
           <h3 class="section-gap">Unpaid bills</h3>
@@ -1395,6 +1401,15 @@
         $('#view').querySelectorAll('[data-pay]').forEach(button => button.onclick = () => {
           const row = button.closest('[data-pay-form]');
           recordDebtPayment(button.dataset.pay, row.querySelector('select').value, row.querySelector('input').value, Number(button.dataset.balance));
+        });
+        $('#view').querySelectorAll('[data-waive-toggle]').forEach(link => link.onclick = () => {
+          const form = link.nextElementSibling;
+          form.hidden = !form.hidden;
+        });
+        $('#view').querySelectorAll('[data-waive]').forEach(button => button.onclick = () => {
+          const row = button.closest('[data-waive-form]');
+          const [amountInput, reasonInput] = row.querySelectorAll('input');
+          waiveDebt(button.dataset.waive, amountInput.value, reasonInput.value, Number(button.dataset.balance));
         });
         $('#view').querySelectorAll('[data-bill]').forEach(button => button.onclick = () => payBill(button.dataset.bill));
         $('#add-bill').onclick = addBill;
@@ -1805,6 +1820,20 @@
       try {
         await sync.queue(operation);
         toast(navigator.onLine ? 'Payment queued and syncing.' : 'Payment saved on this phone. It will sync when you are online.');
+        renderMoney();
+      } catch (error) { toast(error.message); }
+    }
+
+    async function waiveDebt(saleId, amountRaw, reasonRaw, balance) {
+      const amount = round2(Number(amountRaw));
+      if (!Number.isFinite(amount) || amount <= 0) return toast('Enter a valid amount.');
+      if (amount > balance) return toast('That is more than the remaining balance.');
+      const reason = (reasonRaw || '').trim();
+      if (!reason) return toast('Say why this debt is being cleared as a discount.');
+      const operation = { type: 'waive_discount', client_uuid: makeUuid(), sale_id: saleId, amount, reason };
+      try {
+        await sync.queue(operation);
+        toast(navigator.onLine ? 'Discount recorded and syncing.' : 'Saved on this phone. It will sync when you are online.');
         renderMoney();
       } catch (error) { toast(error.message); }
     }

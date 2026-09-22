@@ -129,7 +129,7 @@ SELECT must_fail('the table itself refuses a negative discount',       format($$
 \echo '=== another shop''s discount never reaches this shop ==='
 SELECT set_config('app.staff_id', :'oe', true);
 SET LOCAL ROLE gt_owner;
-SELECT sp_record_sale(gen_random_uuid(), :'oe', jsonb_build_array(line(:'etee'::uuid,1,500)), jsonb_build_array(pay('cash',400)), NULL, NULL, '2025-06-10 15:00+03', 'dc-E1', 100, 'Other shop') IS NOT NULL AS ok \gset
+SELECT sp_record_sale(gen_random_uuid(), :'oe', jsonb_build_array(line(:'etee'::uuid,1,500)), jsonb_build_array(pay('cash',400)), NULL, NULL, '2025-06-10 15:00+03', 'dc-E1', 100, 'Other shop') AS e1 \gset
 RESET ROLE;
 
 \echo ''
@@ -199,6 +199,53 @@ SELECT sp_void_sale(:'s7'::uuid, :'od'::uuid, 'Customer changed mind', 300);
 SELECT t ('the void value is what was charged (1000 - 200)', (fn_day_summary(NULL)->'voids'->>'value')::numeric, 800);
 SELECT t ('the refund is capped by cash paid, not the discount', (SELECT amount FROM cash_out WHERE sale_id = :'s7'::uuid), 300);
 SELECT must_fail('a refund above the cash paid is still refused', format($$SELECT sp_void_sale(%L::uuid, %L::uuid, 'x', 900)$$, :'s2', :'od'), '23514');
+RESET ROLE;
+
+\echo ''
+\echo '=== clearing an already-recorded debt as a discount (sp_waive_debt) ==='
+SELECT set_config('app.staff_id', :'ad', true);
+SET LOCAL ROLE gt_attendant;
+-- S8: a real debt, no discount at the till: 2 x 500, paid 600, KES 400 owed
+SELECT sp_record_sale(gen_random_uuid(), :'ad', jsonb_build_array(line(:'tee'::uuid,2,500)), jsonb_build_array(pay('cash',600)), 'Wanjiru', NULL, '2025-08-05 09:00+03', 'dc-S8') AS s8 \gset
+-- S10: another real debt, KES 500 owed, for a partial waiver
+SELECT sp_record_sale(gen_random_uuid(), :'ad', jsonb_build_array(line(:'shirt'::uuid,1,900)), jsonb_build_array(pay('mpesa',400)), 'Otieno', NULL, '2025-08-05 10:00+03', 'dc-S10') AS s10 \gset
+RESET ROLE;
+SELECT t ('S8 owes the real KES 400 before any waiver', (SELECT balance FROM v_sale_totals WHERE sale_id = :'s8'::uuid), 400);
+
+SELECT set_config('app.staff_id', :'ad', true);
+SET LOCAL ROLE gt_attendant;
+SELECT must_fail('an attendant cannot waive a debt', format($$SELECT sp_waive_debt(gen_random_uuid(), %L::uuid, %L::uuid, 400, 'x')$$, :'s8', :'ad'), '42501');
+RESET ROLE;
+
+SELECT set_config('app.staff_id', :'od', true);
+SET LOCAL ROLE gt_owner;
+SELECT must_fail('a reason is required to waive a debt', format($$SELECT sp_waive_debt(gen_random_uuid(), %L::uuid, %L::uuid, 400, '')$$, :'s8', :'od'), '23514');
+SELECT must_fail('a zero waiver is refused', format($$SELECT sp_waive_debt(gen_random_uuid(), %L::uuid, %L::uuid, 0, 'x')$$, :'s8', :'od'), '23514');
+SELECT must_fail('waiving more than is owed is refused', format($$SELECT sp_waive_debt(gen_random_uuid(), %L::uuid, %L::uuid, 401, 'x')$$, :'s8', :'od'), '23514');
+SELECT must_fail('the owner cannot waive another shop''s sale', format($$SELECT sp_waive_debt(gen_random_uuid(), %L::uuid, %L::uuid, 100, 'x')$$, :'e1', :'od'), 'P0001');
+
+\set w1 'd0000001-0000-4000-8000-000000000001'
+SELECT sp_waive_debt(:'w1'::uuid, :'s8'::uuid, :'od'::uuid, 400, 'Agreed a discount after the sale, not a debt');
+SELECT t ('S8 discount is now the waived amount',      (SELECT discount FROM sale WHERE id = :'s8'::uuid), 400);
+SELECT tt('...with the waiver''s reason',              (SELECT discount_reason FROM sale WHERE id = :'s8'::uuid), 'Agreed a discount after the sale, not a debt');
+SELECT t ('S8 balance is now 0',                       (SELECT balance FROM v_sale_totals WHERE sale_id = :'s8'::uuid), 0);
+SELECT t ('S8 is no longer in the debtors list',       (SELECT count(*) FROM v_debtors WHERE sale_id = :'s8'::uuid)::int, 0);
+SELECT t ('the waiver is recorded once',               (SELECT count(*) FROM debt_waiver WHERE sale_id = :'s8'::uuid)::int, 1);
+SELECT t ('...for the amount waived',                  (SELECT amount FROM debt_waiver WHERE sale_id = :'s8'::uuid), 400);
+SELECT t ('the payment table is untouched (still 1)',  (SELECT count(*) FROM payment WHERE sale_id = :'s8'::uuid)::int, 1);
+SELECT t ('the audit log shows the discount change',   (SELECT count(*) FROM audit_log WHERE table_name = 'sale' AND row_id = :'s8' AND (after->>'discount')::numeric = 400)::int, 1);
+
+-- replaying the same client_uuid (a retried request) must not double the discount
+SELECT sp_waive_debt(:'w1'::uuid, :'s8'::uuid, :'od'::uuid, 400, 'Agreed a discount after the sale, not a debt');
+SELECT t ('a replayed waiver does not double the discount', (SELECT discount FROM sale WHERE id = :'s8'::uuid), 400);
+SELECT t ('...and leaves only one waiver row',              (SELECT count(*) FROM debt_waiver WHERE sale_id = :'s8'::uuid)::int, 1);
+SELECT must_fail('now nothing is left to waive on S8', format($$SELECT sp_waive_debt(gen_random_uuid(), %L::uuid, %L::uuid, 1, 'x')$$, :'s8', :'od'), '23514');
+
+-- S10: a partial waiver leaves the rest as a real debt
+SELECT sp_waive_debt(gen_random_uuid(), :'s10'::uuid, :'od'::uuid, 200, 'Part of it was a loyalty discount');
+SELECT t ('S10 balance drops by only the waived part (500-200)', (SELECT balance FROM v_sale_totals WHERE sale_id = :'s10'::uuid), 300);
+SELECT t ('S10 still shows the real remaining debt',             (SELECT balance FROM v_debtors WHERE sale_id = :'s10'::uuid), 300);
+SELECT t ('the debtors list now holds only S10',                 (SELECT count(*) FROM v_debtors)::int, 1);
 RESET ROLE;
 
 DROP FUNCTION must_fail(text, text, text);

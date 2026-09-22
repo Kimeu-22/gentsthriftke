@@ -413,6 +413,11 @@ app.post('/sync', { preHandler: [app.auth] }, async (req, reply) => {
               [op.sale_id, op.client_uuid, op.method, op.amount, req.staff.id, op.mpesa_ref || null]);
             return { payment_id: rows[0].id };
           }
+          case 'waive_discount': {    // clearing an already-recorded debt as a discount; owner only
+            await c.query(`SELECT sp_waive_debt($1,$2,$3,$4,$5)`,
+              [op.client_uuid, op.sale_id, req.staff.id, op.amount, op.reason || null]);
+            return { sale_id: op.sale_id };
+          }
           case 'delivery': {          // owner only; RLS refuses the attendant
             const { rows } = await c.query(
               `SELECT sp_receive_stock($1,$2,$3,$4,$5,COALESCE($6::timestamptz,now()),$7) AS id`,

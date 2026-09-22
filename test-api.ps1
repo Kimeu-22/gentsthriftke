@@ -728,6 +728,43 @@ $idRep = [double]$rep.debt.owed_start + [double]$rep.debt.new_credit - [double]$
 if ($idRep -eq [double]$rep.debt.owed_end) { Write-Host 'PASS  the report''s debt identity still holds with discounts'; $script:pass++ } else { Write-Host 'FAIL  debt identity broken'; $script:fail++ }
 
 Write-Host ''
+Write-Host '=== clearing an already-recorded debt as a discount ==='
+# a real debt, no discount at the till: 1 sock at 100, paid 60, KES 40 owed
+$wSale = [guid]::NewGuid().ToString()
+$wBody = @{ operations = @(@{ type = 'sale'; client_uuid = $wSale; customer_name = 'Waiver Test'; lines = @(@{ product_id = $socks; qty = 1; unit_price = 100 });
+    payments = @(@{ client_uuid = [guid]::NewGuid().ToString(); method = 'cash'; amount = 60 }) }) } | ConvertTo-Json -Depth 20
+$null = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $wBody
+$dayBeforeWaive = (Invoke-Api -Method GET -Uri "$Api/day/summary" -Headers $ownerH).Body | ConvertFrom-Json
+$wSaleId = ((Invoke-Api -Method GET -Uri "$Api/day/sales" -Headers $ownerH).Body | ConvertFrom-Json).rows | Where-Object { $_.customer_name -eq 'Waiver Test' } | Select-Object -First 1 -ExpandProperty sale_id
+
+$wc1 = [guid]::NewGuid().ToString()
+$waiveBody = @{ operations = @(@{ type = 'waive_discount'; client_uuid = $wc1; sale_id = $wSaleId; amount = 40; reason = 'Agreed a discount after the sale' }) } | ConvertTo-Json -Depth 20
+$attWaive = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $attH -Body $waiveBody
+if ($attWaive.StatusCode -eq 200 -and ($attWaive.Body | ConvertFrom-Json).results[0].ok -eq $false) { Write-Host 'PASS  an attendant cannot clear a debt as a discount'; $script:pass++ } else { Write-Host "FAIL  attendant waive not refused: $($attWaive.Body)"; $script:fail++ }
+
+$ownerWaive = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $ownerH -Body $waiveBody
+if ($ownerWaive.StatusCode -eq 200 -and ($ownerWaive.Body | ConvertFrom-Json).results[0].ok -eq $true) { Write-Host 'PASS  the owner clears the KES 40 debt as a discount'; $script:pass++ } else { Write-Host "FAIL  owner waive: $($ownerWaive.Body)"; $script:fail++ }
+$dayAfterWaive = (Invoke-Api -Method GET -Uri "$Api/day/summary" -Headers $ownerH).Body | ConvertFrom-Json
+if ([double]$dayBeforeWaive.credit_owed.amount - [double]$dayAfterWaive.credit_owed.amount -eq 40) { Write-Host 'PASS  credit owed drops by exactly the waived amount'; $script:pass++ } else { Write-Host "FAIL  credit owed after waiver: $($dayBeforeWaive.credit_owed.amount) -> $($dayAfterWaive.credit_owed.amount)"; $script:fail++ }
+if ([double]$dayAfterWaive.sales.discounts - [double]$dayBeforeWaive.sales.discounts -eq 40) { Write-Host 'PASS  the day''s discount total picks up the waiver'; $script:pass++ } else { Write-Host 'FAIL  waiver not counted as a discount'; $script:fail++ }
+$wRow = ((Invoke-Api -Method GET -Uri "$Api/day/sales" -Headers $ownerH).Body | ConvertFrom-Json).rows | Where-Object { $_.sale_id -eq $wSaleId } | Select-Object -First 1
+if ($wRow.discount_reason -eq 'Agreed a discount after the sale' -and [double]$wRow.discount -eq 40) { Write-Host 'PASS  the sale row now shows the discount and its reason'; $script:pass++ } else { Write-Host "FAIL  sale row after waiver: $($wRow | ConvertTo-Json -Compress)"; $script:fail++ }
+$debtorIds = @(((Invoke-Api -Method GET -Uri "$Api/dashboard" -Headers $ownerH).Body | ConvertFrom-Json).debtors.sale_id)
+if ($debtorIds -notcontains $wSaleId) { Write-Host 'PASS  the sale is off the debtors list'; $script:pass++ } else { Write-Host 'FAIL  waived sale still listed as a debtor'; $script:fail++ }
+
+$replayWaive = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $ownerH -Body $waiveBody
+$dayReplayWaive = (Invoke-Api -Method GET -Uri "$Api/day/summary" -Headers $ownerH).Body | ConvertFrom-Json
+if ($replayWaive.StatusCode -eq 200 -and [double]$dayReplayWaive.sales.discounts -eq [double]$dayAfterWaive.sales.discounts) { Write-Host 'PASS  replaying the same waiver does not double the discount'; $script:pass++ } else { Write-Host 'FAIL  waiver replay double counted'; $script:fail++ }
+
+$overBody = @{ operations = @(@{ type = 'waive_discount'; client_uuid = [guid]::NewGuid().ToString(); sale_id = $wSaleId; amount = 1; reason = 'x' }) } | ConvertTo-Json -Depth 20
+$overRes = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $ownerH -Body $overBody
+if ($overRes.StatusCode -eq 200 -and ($overRes.Body | ConvertFrom-Json).results[0].ok -eq $false) { Write-Host 'PASS  nothing is left to waive once the debt is fully cleared'; $script:pass++ } else { Write-Host "FAIL  over-waiver not refused: $($overRes.Body)"; $script:fail++ }
+
+$noReasonBody = @{ operations = @(@{ type = 'waive_discount'; client_uuid = [guid]::NewGuid().ToString(); sale_id = $wSaleId; amount = 1 }) } | ConvertTo-Json -Depth 20
+$noReasonRes = Invoke-Api -Method POST -Uri "$Api/sync" -Headers $ownerH -Body $noReasonBody
+if ($noReasonRes.StatusCode -eq 200 -and ($noReasonRes.Body | ConvertFrom-Json).results[0].ok -eq $false) { Write-Host 'PASS  a waiver with no reason is refused'; $script:pass++ } else { Write-Host "FAIL  reasonless waiver not refused: $($noReasonRes.Body)"; $script:fail++ }
+
+Write-Host ''
 Write-Host '=== paid reports (KES 100 day pass for quarter / half-year / year) ==='
 $q0 = Invoke-Api -Method GET -Uri "$Api/reports?granularity=quarter&date=2026-08-15" -Headers $ownerH
 Add-Check -Label 'a quarter without a pass answers 200' -Expected 200 -Actual $q0.StatusCode

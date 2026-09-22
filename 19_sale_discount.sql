@@ -14,6 +14,11 @@
 -- sp_record_sale gains two optional arguments at the end, so an old phone that queued a sale
 -- before this release (no discount in the payload) replays as discount 0.
 --
+-- A discount at the till is not the only case: sometimes a balance is already on the books
+-- (recorded as owed) and turns out to have been a discount all along. sp_waive_debt (owner
+-- only) moves some or all of that balance into sale.discount, with a reason, recorded in
+-- debt_waiver -- never a payment, never a blanket "every KES X owed is a discount" guess.
+--
 -- These functions are copied from 06_/14_/15_ with the discount added: never re-run those
 -- files after this one on a live database. Safe to re-run this file.
 -- ============================================================================
@@ -500,4 +505,68 @@ END;
 $$;
 REVOKE ALL ON FUNCTION sp_record_sale(uuid,uuid,jsonb,jsonb,text,text,timestamptz,text,numeric,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION sp_record_sale(uuid,uuid,jsonb,jsonb,text,text,timestamptz,text,numeric,text) TO gt_owner, gt_attendant;
+
+-- ---------------------------------------------------------------------------
+-- Clearing an already-recorded debt as a discount.
+--
+-- A balance that turns out to have been a discount (the customer was let off
+-- some of what they owed, rather than never having paid it) is not "credit
+-- owed" any more. sp_waive_debt moves some or all of an existing sale's
+-- balance into sale.discount -- never into payment, so cash-in and the till
+-- count are untouched -- and records why in debt_waiver, which also makes the
+-- call idempotent (a repeat with the same client_uuid is a no-op, the way a
+-- retried payment or cash-out already behaves). Owner only: an attendant can
+-- give a discount at the till (sp_record_sale) but cannot rewrite a debt
+-- that is already on the books.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS debt_waiver (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_uuid uuid NOT NULL UNIQUE,
+  sale_id uuid NOT NULL REFERENCES sale(id),
+  shop_id uuid NOT NULL REFERENCES shop(id),
+  amount numeric(10,2) NOT NULL CHECK (amount > 0),
+  reason text NOT NULL,
+  staff_id uuid NOT NULL REFERENCES staff(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE debt_waiver ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS owner_read_debt_waiver ON debt_waiver;
+CREATE POLICY owner_read_debt_waiver ON debt_waiver FOR SELECT TO gt_owner USING (shop_id = current_shop());
+REVOKE ALL ON debt_waiver FROM PUBLIC, gt_owner, gt_attendant;
+GRANT SELECT ON debt_waiver TO gt_owner;
+
+CREATE OR REPLACE FUNCTION sp_waive_debt(p_client_uuid uuid, p_sale uuid, p_actor uuid,
+                                          p_amount numeric, p_reason text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE v_shop uuid; v_role staff_role; v_discount numeric; v_lines numeric; v_paid numeric; v_balance numeric;
+BEGIN
+  IF current_staff() IS NOT NULL AND p_actor IS DISTINCT FROM current_staff() THEN
+    RAISE EXCEPTION 'Not allowed' USING ERRCODE='42501'; END IF;
+  IF EXISTS (SELECT 1 FROM debt_waiver WHERE client_uuid = p_client_uuid) THEN RETURN; END IF;  -- already applied
+  SELECT shop_id, role INTO v_shop, v_role FROM staff WHERE id = p_actor AND active;
+  IF v_role IS DISTINCT FROM 'owner' THEN
+    RAISE EXCEPTION 'Only the owner can clear a debt as a discount' USING ERRCODE='42501'; END IF;
+  IF COALESCE(btrim(p_reason),'') = '' THEN
+    RAISE EXCEPTION 'Say why this debt is being cleared as a discount' USING ERRCODE='23514'; END IF;
+  SELECT s.discount INTO v_discount FROM sale s
+   WHERE s.id = p_sale AND s.shop_id = v_shop AND s.status = 'complete' FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'That sale is not open to a discount' USING ERRCODE='P0001'; END IF;
+  SELECT COALESCE(SUM(qty*unit_price),0) INTO v_lines FROM sale_line WHERE sale_id = p_sale;
+  SELECT COALESCE(SUM(amount),0) INTO v_paid FROM payment WHERE sale_id = p_sale;
+  v_balance := v_lines - v_discount - v_paid;
+  IF p_amount IS NULL OR p_amount <= 0 THEN
+    RAISE EXCEPTION 'Enter how much of the debt to clear as a discount' USING ERRCODE='23514'; END IF;
+  IF round(p_amount,2) > round(v_balance,2) THEN
+    RAISE EXCEPTION 'That is more than the KES % still owed on this sale', v_balance USING ERRCODE='23514'; END IF;
+
+  INSERT INTO debt_waiver (client_uuid, sale_id, shop_id, amount, reason, staff_id)
+  VALUES (p_client_uuid, p_sale, v_shop, round(p_amount,2), btrim(p_reason), p_actor);
+
+  UPDATE sale SET discount = discount + round(p_amount,2),
+                  discount_reason = CASE WHEN discount = 0 THEN btrim(p_reason)
+                                          ELSE discount_reason || ' | ' || btrim(p_reason) END
+   WHERE id = p_sale;
+END $$;
+REVOKE ALL ON FUNCTION sp_waive_debt(uuid,uuid,uuid,numeric,text) FROM PUBLIC, gt_attendant;
+GRANT EXECUTE ON FUNCTION sp_waive_debt(uuid,uuid,uuid,numeric,text) TO gt_owner;
 COMMIT;
