@@ -216,7 +216,7 @@ setInterval(() => {
   for (const [phone, a] of attempts) if (a.last < cutoff) attempts.delete(phone);
 }, 30 * 60_000).unref();
 
-app.post('/auth/login', async (req, reply) => {
+app.post('/auth/login', withErrors(async (req, reply) => {
   const { phone, pin } = req.body || {};
   if (!phone || !pin) return reply.code(400).send({ error: 'Phone and PIN are both needed' });
 
@@ -227,7 +227,9 @@ app.post('/auth/login', async (req, reply) => {
   // beyond the parameter binding. staff now has row-level security scoped to
   // a shop the caller isn't authenticated into yet, so login goes through a
   // SECURITY DEFINER function that can see every shop, same as sp_record_sale
-  // does for cost.
+  // does for cost. Every other route's DB call goes through withErrors so a
+  // transient failure here logs a real stack trace instead of an unhandled
+  // rejection Fastify would otherwise turn into a bare, unlogged 500.
   const { rows } = await pool.query(
     `SELECT id, name, phone, role, shop_id FROM fn_authenticate_staff($1, $2)`,
     [String(phone), String(pin)]);
@@ -239,7 +241,7 @@ app.post('/auth/login', async (req, reply) => {
   const token = jwt.sign({ id: staff.id, name: staff.name, role: staff.role, shop_id: staff.shop_id },
                          JWT_SECRET, { expiresIn: '30d' });   // shop phones stay signed in
   return { token, staff: { id: staff.id, name: staff.name, phone: staff.phone, role: staff.role } };
-});
+}));
 
 // Self-service: update my own name/phone. Requires the current PIN, same as
 // changing it, since the phone number is also the login identifier.

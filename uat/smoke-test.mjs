@@ -83,14 +83,19 @@ section('1. The environment says it is UAT');
 
 /* -------------------------------------------------------------- 2. sign-in */
 section('2. Sign-in');
-const owner = await login(DEMO.owner);
-const att = await login(DEMO.att);
-const sbOwner = await login(DEMO.sbOwner);
-const sbAtt = await login(DEMO.sbAtt);
-check('demo owner signs in', !!owner);
-check('demo attendant signs in', !!att);
-check('sandbox owner signs in', !!sbOwner);
-check('sandbox attendant signs in', !!sbAtt);
+// A failed sign-in here could be missing demo data (401, "Wrong phone or PIN") or a real
+// server error (500) that a bare !!token check can't tell apart. Print what actually came
+// back so the cause is visible in this step's own log, not only in the separate server log.
+async function signIn(label, who) {
+  const res = await call('POST', '/auth/login', { body: who });
+  const detail = res.json?.token ? '' : `status ${res.status}, body ${res.text.slice(0, 200)}`;
+  check(label, !!res.json?.token, detail);
+  return res.json?.token;
+}
+const owner = await signIn('demo owner signs in', DEMO.owner);
+const att = await signIn('demo attendant signs in', DEMO.att);
+const sbOwner = await signIn('sandbox owner signs in', DEMO.sbOwner);
+const sbAtt = await signIn('sandbox attendant signs in', DEMO.sbAtt);
 if (!owner || !att || !sbOwner || !sbAtt) {
   console.error('\nDemo sign-ins failed. Was the database built with uat/build-db.mjs (with demo data)?');
   process.exit(1);
