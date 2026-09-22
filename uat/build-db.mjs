@@ -175,11 +175,36 @@ try {
     await c3.query(`SELECT id, name, phone, role, shop_id FROM fn_authenticate_staff('0','0')`);
     say('gt_app can call fn_authenticate_staff (login will work)');
   } catch (e) {
-    const diag = await c3.query(`SELECT current_user, current_setting('search_path') AS search_path,
-        to_regprocedure('fn_authenticate_staff(text,text)') IS NOT NULL AS fn_visible,
-        has_function_privilege('fn_authenticate_staff(text,text)', 'EXECUTE') AS can_execute,
-        has_schema_privilege('public', 'USAGE') AS schema_usage`).catch(err => ({ rows: [{ diag_failed: err.message }] }));
-    die(`gt_app cannot call fn_authenticate_staff: ${e.message}\n  diagnostics: ${JSON.stringify(diag.rows[0])}`);
+    // One query per fact, run one at a time on each plain Client (which, unlike a Pool,
+    // cannot pipeline concurrent queries) and each caught on its own: a throwing probe
+    // (regprocedure input, has_function_privilege) must never hide the ones beside it
+    // that would have succeeded.
+    const probeAll = async (client, checks) => {
+      const out = {};
+      for (const [label, sql] of checks) {
+        try { out[label] = (await client.query(sql)).rows[0]; }
+        catch (err) { out[label] = `ERROR ${err.code}: ${err.message}`; }
+      }
+      return out;
+    };
+    const asGtApp = await probeAll(c3, [
+      ['who',          `SELECT current_user, session_user`],
+      ['search_path',  `SELECT current_setting('search_path') AS search_path`],
+      ['fn_visible',   `SELECT to_regprocedure('fn_authenticate_staff(text,text)') IS NOT NULL AS fn_visible`],
+      ['can_execute',  `SELECT has_function_privilege('fn_authenticate_staff(text,text)', 'EXECUTE') AS can_execute`],
+      ['schema_usage', `SELECT has_schema_privilege(current_user, 'public', 'USAGE') AS schema_usage`],
+    ]);
+    // From the admin connection: does the function exist in pg_proc at all, and what does
+    // IT think gt_app's grants are -- this is what tells "never created" apart from
+    // "created, but gt_app specifically can't see or use it".
+    const asAdmin = await probeAll(c2, [
+      ['exists_in_pg_proc', `SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'fn_authenticate_staff'`],
+      ['granted_to_gt_app', `SELECT has_function_privilege('gt_app', 'fn_authenticate_staff(text,text)', 'EXECUTE') AS granted`],
+      ['schema_usage_gt_app', `SELECT has_schema_privilege('gt_app', 'public', 'USAGE') AS usage`],
+    ]);
+    die(`gt_app cannot call fn_authenticate_staff: ${e.message}\n`
+      + `  as gt_app:  ${JSON.stringify(asGtApp)}\n`
+      + `  as admin:   ${JSON.stringify(asAdmin)}`);
   } finally {
     await c3.end().catch(() => {});
   }
