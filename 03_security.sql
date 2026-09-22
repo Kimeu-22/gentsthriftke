@@ -37,7 +37,13 @@ GRANT gt_owner, gt_attendant TO gt_app;
 REVOKE ALL ON ALL TABLES    IN SCHEMA public FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO gt_owner, gt_attendant;
+-- USAGE on the schema is what lets a role even resolve an unqualified name (a function
+-- call, a regprocedure cast) here at all -- it is checked before, and separately from,
+-- any EXECUTE/SELECT grant on the object itself. gt_app calls SECURITY DEFINER functions
+-- directly (fn_authenticate_staff, sp_record_sale for cost) before any SET LOCAL ROLE, so
+-- it needs this itself: 05_multi_tenant.sql makes gt_app NOINHERIT, which stops it from
+-- picking this up merely by being a member of gt_owner/gt_attendant.
+GRANT USAGE ON SCHEMA public TO gt_owner, gt_attendant, gt_app;
 
 -- ---------------------------------------------------------------- owner
 -- The owner sees everything, but still cannot DELETE: the append-only triggers
