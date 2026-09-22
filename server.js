@@ -20,6 +20,13 @@ const { Pool, types } = require('pg');
 const jwt = require('jsonwebtoken');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
+const os = require('node:os');
+const { readEnvironment, assertSafeToStart, markPage } = require('./lib/environment');
+
+// Production leaves APP_ENV unset and gets exactly the behaviour it always had.
+// APP_ENV=uat turns on the demo markings and the start-up safety checks.
+let ENV;
+try { ENV = readEnvironment(); } catch (e) { console.error(e.message); process.exit(1); }
 
 // node-postgres's default DATE parser builds a JS Date from local wall-clock
 // components, then Fastify serialises it to JSON via .toISOString() (UTC) -
@@ -51,7 +58,42 @@ const pool = new Pool({
   ssl: process.env.PGSSL === 'require' ? { rejectUnauthorized: false } : undefined,
 });
 
-const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, trustProxy: true });
+/* TRUST_PROXY: unset keeps the historical `true` (trust every X-Forwarded-For hop).
+ * A number trusts that many proxy hops (Render sits one hop in front), which stops a
+ * client from forging its own address to dodge the operator-key lockout. Try it on UAT
+ * first; see UAT.md, defect GT-UAT-001. */
+function trustProxySetting(raw) {
+  if (raw == null || raw === '') return true;
+  if (/^\d+$/.test(raw)) return Number(raw);
+  if (raw === 'false') return false;
+  return true;
+}
+
+const app = Fastify({
+  logger: {
+    level: process.env.LOG_LEVEL || 'info',
+    // UAT log lines carry env=uat so they can never be mistaken for the live shop's.
+    ...(ENV.isUat ? { base: { env: ENV.name, pid: process.pid, hostname: os.hostname() } } : {}),
+  },
+  trustProxy: trustProxySetting(process.env.TRUST_PROXY),
+});
+
+/* An idle pooled connection that the database closes (Neon restarts, maintenance, a
+ * UAT rebuild) emits 'error' on the pool. With no listener, Node treats that as an
+ * uncaught exception and the whole API process dies. The pool has already discarded
+ * the broken client and will open a fresh one on the next request, so log and carry on.
+ * (Defect GT-UAT-002; the only change in this branch that affects production behaviour.) */
+pool.on('error', err => app.log.error({ err }, 'idle database connection was closed by the server; the pool will reconnect'));
+
+if (ENV.isUat) {
+  // Every UAT response says what it is, and search engines are told to stay away.
+  app.addHook('onSend', async (req, reply, payload) => {
+    reply.header('X-Environment', ENV.name);
+    reply.header('X-Robots-Tag', 'noindex, nofollow');
+    return payload;
+  });
+  app.get('/robots.txt', async (req, reply) => reply.type('text/plain').send('User-agent: *\nDisallow: /\n'));
+}
 
 /* -------------------------------------------------------------- phone app */
 // Keep the phone UI on the same origin as the API. That avoids CORS entirely
@@ -59,7 +101,7 @@ const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, trustP
 app.get('/', async (req, reply) => {
   try {
     const html = await readFile(path.join(__dirname, 'gentsthrift.html'), 'utf8');
-    return reply.type('text/html; charset=utf-8').send(html);
+    return reply.type('text/html; charset=utf-8').send(markPage(html, ENV, { withDemoLogins: true }));
   } catch (e) {
     req.log.error(e, 'phone app is missing');
     return reply.code(404).send({ error: 'Phone app is not installed' });
@@ -640,6 +682,15 @@ app.post('/day/count', { preHandler: [app.auth, app.ownerOnly] }, withErrors(asy
  * REPORT_PAY_TO is free text telling the owner where to send the money (e.g. "Till 123456,
  * GentsThriftKe"); it lives in the environment so the operator can change it without a code change. */
 const REPORT_GRANULARITIES = ['day', 'week', 'month', 'quarter', 'half', 'year'];
+/* In UAT the live REPORT_PAY_TO is deliberately ignored, even if someone copies the
+ * production variables across: a prospect trying the paywall must never be shown the
+ * real till number. UAT_REPORT_PAY_TO can override the demo wording. */
+const UAT_PAY_TEXT = 'DEMO ONLY: do not send real money. Enter any 10 letters or numbers (for example DEMO123456) '
+  + 'and the demo operator will approve it.';
+function payInstructions() {
+  if (ENV.isUat) return process.env.UAT_REPORT_PAY_TO?.trim() || UAT_PAY_TEXT;
+  return process.env.REPORT_PAY_TO?.trim() || null;
+}
 app.get('/reports', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   const g = req.query?.granularity;
   const date = req.query?.date ?? null;
@@ -651,7 +702,7 @@ app.get('/reports', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async 
     const { rows } = await c.query(`SELECT fn_report($1::text, $2::date) AS report`, [g, date]);
     const report = rows[0]?.report;
     if (!report) return reply.code(403).send({ error: 'Only the owner can do that' });
-    if (report.locked) report.pay = { instructions: process.env.REPORT_PAY_TO?.trim() || null };
+    if (report.locked) report.pay = { instructions: payInstructions() };
     reply.header('Cache-Control', 'no-store');
     return report;
   });
@@ -677,7 +728,7 @@ app.post('/reports/purchase', { preHandler: [app.auth, app.ownerOnly] }, withErr
 app.get('/operator', async (req, reply) => {
   try {
     const html = await readFile(path.join(__dirname, 'operator.html'), 'utf8');
-    return reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex, nofollow').send(html);
+    return reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex, nofollow').send(markPage(html, ENV));
   } catch (e) {
     req.log.error(e, 'operator page is missing');
     return reply.code(404).send({ error: 'Operator page is not installed' });
@@ -856,7 +907,9 @@ app.post('/bills/:id/paid', { preHandler: [app.auth, app.ownerOnly] }, withError
 
 app.get('/health', async () => {
   await pool.query('SELECT 1');
-  return { ok: true, at: new Date().toISOString() };
+  // Production's answer is unchanged; UAT also says which environment answered.
+  return ENV.isUat ? { ok: true, at: new Date().toISOString(), env: ENV.name }
+                   : { ok: true, at: new Date().toISOString() };
 });
 
 /* -------------------------------------------------------------- dev helpers
@@ -864,7 +917,7 @@ app.get('/health', async () => {
  * DB access from helper scripts is not available. Protected by DEBUG_SECRET
  * and restricted to requests originating from localhost only.
  */
-if (process.env.DEBUG_SECRET) {
+if (process.env.DEBUG_SECRET && !ENV.isUat) {   // never in UAT: assertSafeToStart refuses it too
   app.post('/debug/reset-owner', async (req, reply) => {
     const secret = req.headers['x-debug-secret'] || req.query.debug_secret;
     const remote = req.ip || req.socket.remoteAddress || '';
@@ -896,7 +949,16 @@ const close = async () => { app.log.info('shutting down'); await app.close(); aw
 process.on('SIGTERM', close);
 process.on('SIGINT', close);
 
-if (require.main === module) {
+/* Production starts exactly as before. UAT first proves it is not connected to the
+ * live database (lib/environment.js) and exits before listening if anything is off. */
+function whenSafe(start) {
+  if (!ENV.isUat) return start();
+  assertSafeToStart(ENV, pool).then(
+    r => { app.log.warn({ uat: r }, `${ENV.label}: safety checks passed, this is NOT the live shop`); start(); },
+    e => { app.log.fatal(e.message); console.error(e.message); process.exit(1); });
+}
+
+if (require.main === module) whenSafe(() => {
   const listenOpts = { port: PORT, host: '0.0.0.0' };
 
   if (SSL_PFX) {
@@ -988,5 +1050,5 @@ if (require.main === module) {
     app.listen(listenOpts)
        .catch(e => { app.log.error(e); process.exit(1); });
   }
-}
+});
 module.exports = { app, pool, asStaff };

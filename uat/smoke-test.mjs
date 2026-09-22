@@ -1,0 +1,313 @@
+#!/usr/bin/env node
+/* ---------------------------------------------------------------------------
+ * UAT acceptance suite: runs against a UAT server built by uat/build-db.mjs.
+ *
+ *   node uat/smoke-test.mjs --api https://gentsthriftke-uat.onrender.com
+ *   UAT_OPERATOR_KEY=... node uat/smoke-test.mjs --api http://127.0.0.1:3100
+ *
+ * It signs in with the demo accounts from uat/sql/demo_seed.sql and WRITES test
+ * data: one sale and its void in the demo shop, and products, staff, bills and
+ * settings changes in the Sandbox shop. That is what UAT is for, but run
+ * `npm run uat:db:reset` afterwards if you want the demo pristine for a client.
+ *
+ * It refuses to run unless the server says it is UAT (GET /health -> env: "uat"),
+ * so it can never be pointed at the live shop by mistake.
+ *
+ * Areas: environment marking, sign-in, roles, shop isolation, the day's main
+ * flows (shift, sale, idempotent replay, void, reports, paywall, operator),
+ * owner housekeeping, input validation, and a basic latency check.
+ * ------------------------------------------------------------------------- */
+
+import { randomUUID } from 'node:crypto';
+
+const argApi = process.argv.indexOf('--api');
+const API = (argApi > -1 ? process.argv[argApi + 1] : process.env.API || 'http://127.0.0.1:3100').replace(/\/$/, '');
+const OPERATOR_KEY = process.env.UAT_OPERATOR_KEY || '';
+
+const DEMO = {
+  owner:     { phone: '254700000101', pin: '1234' },
+  att:       { phone: '254700000102', pin: '5678' },
+  former:    { phone: '254700000109', pin: '9999' },
+  sbOwner:   { phone: '254700000201', pin: '1111' },
+  sbAtt:     { phone: '254700000202', pin: '2222' },
+};
+
+let pass = 0, fail = 0;
+const failures = [];
+function check(label, ok, detail = '') {
+  if (ok) { pass++; console.log(`PASS  ${label}`); }
+  else { fail++; failures.push(label); console.log(`FAIL  ${label}${detail ? `  (${detail})` : ''}`); }
+}
+const section = t => console.log(`\n=== ${t} ===`);
+
+async function call(method, path, { token, body, headers = {} } = {}) {
+  const h = { ...headers };
+  if (token) h.authorization = `Bearer ${token}`;
+  if (body !== undefined) h['content-type'] = 'application/json';
+  const res = await fetch(API + path, { method, headers: h, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let json = null; try { json = JSON.parse(text); } catch { /* html or text */ }
+  return { status: res.status, json, text, headers: res.headers };
+}
+const login = async who => (await call('POST', '/auth/login', { body: who })).json?.token;
+const sync = (token, operations) => call('POST', '/sync', { token, body: { operations } });
+
+/* -------------------------------------------------------------- guard */
+const health = await call('GET', '/health').catch(e => ({ status: 0, text: e.message }));
+if (health.status !== 200 || health.json?.env !== 'uat') {
+  console.error(`\nRefusing to run: ${API}/health did not answer as UAT (got ${health.status} ${health.text?.slice(0, 120)}).`);
+  console.error('This suite writes data and must only ever run against a UAT server.\n');
+  process.exit(2);
+}
+console.log(`Testing UAT at ${API}`);
+
+/* -------------------------------------------------------------- 1. environment marking */
+section('1. The environment says it is UAT');
+{
+  check('/health reports env "uat"', health.json.env === 'uat');
+  const page = await call('GET', '/');
+  check('sign-in page is served', page.status === 200 && page.text.includes('id="login-form"'));
+  check('page title carries the UAT label', /<title>\[[^\]]+\] GentsThriftKe/.test(page.text));
+  check('page shows the UAT strip', page.text.includes('class="uat-strip"'));
+  check('page asks search engines not to index', page.text.includes('<meta name="robots" content="noindex, nofollow">'));
+  check('demo sign-in buttons are offered', page.text.includes('data-uat-phone='));
+  check('X-Environment: uat header', page.headers.get('x-environment') === 'uat');
+  check('X-Robots-Tag header', /noindex/.test(page.headers.get('x-robots-tag') || ''));
+  const robots = await call('GET', '/robots.txt');
+  check('robots.txt disallows everything', robots.status === 200 && robots.text.includes('Disallow: /'));
+  const op = await call('GET', '/operator');
+  check('operator page shows the UAT strip', op.status === 200 && op.text.includes('class="uat-strip"'));
+  const sjs = await call('GET', '/sync.js');
+  check('sync.js is served unchanged (no banner injected into scripts)', sjs.status === 200 && !sjs.text.includes('uat-strip'));
+}
+
+/* -------------------------------------------------------------- 2. sign-in */
+section('2. Sign-in');
+const owner = await login(DEMO.owner);
+const att = await login(DEMO.att);
+const sbOwner = await login(DEMO.sbOwner);
+const sbAtt = await login(DEMO.sbAtt);
+check('demo owner signs in', !!owner);
+check('demo attendant signs in', !!att);
+check('sandbox owner signs in', !!sbOwner);
+check('sandbox attendant signs in', !!sbAtt);
+if (!owner || !att || !sbOwner || !sbAtt) {
+  console.error('\nDemo sign-ins failed. Was the database built with uat/build-db.mjs (with demo data)?');
+  process.exit(1);
+}
+check('wrong PIN is refused (401)', (await call('POST', '/auth/login', { body: { ...DEMO.owner, pin: '0000' } })).status === 401);
+check('deactivated former attendant cannot sign in (401)', (await call('POST', '/auth/login', { body: DEMO.former })).status === 401);
+check('missing phone/PIN is refused (400)', (await call('POST', '/auth/login', { body: { phone: DEMO.owner.phone } })).status === 400);
+check('no token is refused (401)', (await call('GET', '/catalogue')).status === 401);
+check('forged token is refused (401)', (await call('GET', '/catalogue', { token: 'eyJhbGciOiJIUzI1NiJ9.e30.bad' })).status === 401);
+{
+  const probe = { phone: `2547${String(Date.now()).slice(-8)}`, pin: '0000' };  // a number no demo account uses
+  let last = 0;
+  for (let i = 0; i < 6; i++) last = (await call('POST', '/auth/login', { body: probe })).status;
+  check('six wrong PINs on one phone lock it out (429)', last === 429, `last status ${last}`);
+}
+
+/* -------------------------------------------------------------- 3. roles */
+section('3. What the attendant may and may not do');
+for (const [label, method, path, body] of [
+  ['dashboard', 'GET', '/dashboard'],
+  ['shift report', 'GET', '/shifts'],
+  ['day summary', 'GET', '/day/summary'],
+  ['reports', 'GET', '/reports?granularity=week'],
+  ['team list', 'GET', '/staff'],
+  ['shop settings', 'GET', '/shop/settings'],
+  ['add a product', 'POST', '/products', { name: 'Should not exist', sell_price: 10 }],
+  ['add a bill', 'POST', '/bills', { name: 'X', amount: 1, due_date: '2030-01-01' }],
+]) {
+  const r = await call(method, path, { token: att, body });
+  check(`attendant refused: ${label} (403)`, r.status === 403, `got ${r.status}`);
+}
+const attCat = await call('GET', '/catalogue', { token: att });
+const ownCat = await call('GET', '/catalogue', { token: owner });
+check('attendant catalogue has no cost prices', attCat.status === 200 && !attCat.text.includes('avg_cost'));
+check('owner catalogue has cost prices', ownCat.status === 200 && ownCat.text.includes('avg_cost'));
+const products = ownCat.json?.products || [];
+check('demo catalogue is populated (20+ products)', products.length >= 20, `${products.length}`);
+
+/* -------------------------------------------------------------- 4. shop isolation */
+section('4. Two shops never see each other');
+const sbCat = await call('GET', '/catalogue', { token: sbOwner });
+const sbNames = (sbCat.json?.products || []).map(p => p.name);
+check('sandbox sees only its own products', sbNames.length > 0 && sbNames.every(n => n.startsWith('Practice')), sbNames.join(', '));
+check('demo shop sees none of the sandbox products', !products.some(p => p.name.startsWith('Practice')));
+const demoProduct = products.find(p => Number(p.on_hand) >= 3) || products[0];
+const cross = await call('PATCH', `/products/${demoProduct.product_id}/price`, { token: sbOwner, body: { sell_price: 1 } });
+check('sandbox owner cannot re-price a demo-shop product (404)', cross.status === 404, `got ${cross.status}`);
+const sbStaff = await call('GET', '/staff', { token: sbOwner });
+check('sandbox team list shows only sandbox staff', (sbStaff.json?.staff || []).every(s => s.name.startsWith('Sandbox')));
+const crossSale = await sync(sbAtt, [{ type: 'sale', client_uuid: randomUUID(),
+  lines: [{ product_id: demoProduct.product_id, qty: 1, unit_price: 1 }], payments: [] }]);
+check('sandbox attendant cannot sell a demo-shop product', crossSale.json?.results?.[0]?.ok === false);
+
+/* -------------------------------------------------------------- 5. main flows */
+section('5. A day in the demo shop');
+let cur = await call('GET', '/shifts/current', { token: att });
+if (cur.json && !cur.json.open) {
+  const opened = await call('POST', '/shifts/open', { token: att, body: { opening_float: 2000 } });
+  check('attendant opens a shift', opened.status === 200, `got ${opened.status}`);
+  cur = await call('GET', '/shifts/current', { token: att });
+}
+check('attendant has an open shift', cur.json?.open === true);
+check('a second shift cannot be opened (409)', (await call('POST', '/shifts/open', { token: att, body: { opening_float: 0 } })).status === 409);
+
+const saleUuid = randomUUID();
+const price = Number(demoProduct.sell_price);
+const saleOp = { type: 'sale', client_uuid: saleUuid, customer_name: 'UAT Test Customer',
+  lines: [{ product_id: demoProduct.product_id, qty: 1, unit_price: price }],
+  payments: [{ client_uuid: randomUUID(), method: 'cash', amount: price }] };
+const s1 = await sync(att, [saleOp]);
+const saleId = s1.json?.results?.[0]?.sale_id;
+check('attendant records a cash sale', !!saleId, JSON.stringify(s1.json?.results?.[0]));
+const s2 = await sync(att, [saleOp]);
+check('replaying the same queued sale does not duplicate it', s2.json?.results?.[0]?.sale_id === saleId);
+const after = (await call('GET', '/catalogue', { token: owner })).json.products.find(p => p.product_id === demoProduct.product_id);
+check('stock went down by exactly one', Number(after.on_hand) === Number(demoProduct.on_hand) - 1, `${demoProduct.on_hand} -> ${after.on_hand}`);
+const over = await sync(att, [{ type: 'sale', client_uuid: randomUUID(),
+  lines: [{ product_id: demoProduct.product_id, qty: 99999, unit_price: price }], payments: [] }]);
+check('overselling is refused with a reason', over.json?.results?.[0]?.ok === false && /left in stock/i.test(over.json.results[0].error || ''));
+const mixed = await sync(att, [{ type: 'bogus', client_uuid: randomUUID() }, { type: 'day_count', client_uuid: randomUUID(), counted_cash: 1 }]);
+check('one bad operation does not block the rest of the batch', mixed.json?.results?.length === 2 && mixed.json.results[0].ok === false);
+
+const day = await call('GET', '/day/summary', { token: owner });
+check('owner reads today\'s summary', day.status === 200);
+const daySales = await call('GET', '/day/sales', { token: owner });
+check('today\'s sales list includes the new sale', (daySales.json?.rows || []).some(r => r.sale_id === saleId));
+check('a void needs a reason (400)', (await call('POST', `/sales/${saleId}/void`, { token: owner, body: {} })).status === 400);
+check('attendant cannot void (403)', (await call('POST', `/sales/${saleId}/void`, { token: att, body: { reason: 'x' } })).status === 403);
+const v = await call('POST', `/sales/${saleId}/void`, { token: owner, body: { reason: 'UAT test', refund_cash: price } });
+check('owner voids it with a cash refund', v.status === 200, `got ${v.status} ${v.text.slice(0, 100)}`);
+check('voiding twice is refused', (await call('POST', `/sales/${saleId}/void`, { token: owner, body: { reason: 'again' } })).status >= 400);
+
+const dash = await call('GET', '/dashboard', { token: owner });
+check('dashboard loads with history', dash.status === 200 && (dash.json?.months || []).length >= 1);
+check('dashboard shows debtors from the demo data', (dash.json?.debtors || []).length >= 1);
+check('dashboard shows unpaid bills', (dash.json?.unpaid_bills || []).length >= 1);
+check('owner sees the shift report with closed shifts', ((await call('GET', '/shifts', { token: owner })).json?.shifts || []).length >= 10);
+for (const g of ['day', 'week', 'month']) {
+  const r = await call('GET', `/reports?granularity=${g}`, { token: owner });
+  check(`${g} report is free and open`, r.status === 200 && !r.json?.locked);
+}
+const yr = await call('GET', '/reports?granularity=year', { token: owner });
+check('year report is behind the day pass', yr.status === 200 && yr.json?.locked === true);
+check('pay instructions say DEMO ONLY, never a real till', /DEMO ONLY/.test(yr.json?.pay?.instructions || ''), yr.json?.pay?.instructions);
+check('a second pass request while one is pending is refused (409)',
+  (await call('POST', '/reports/purchase', { token: owner, body: { mpesa_code: 'DEMO654321' } })).status === 409);
+
+if (OPERATOR_KEY) {
+  const list = await call('GET', '/operator/reports', { headers: { 'x-operator-key': OPERATOR_KEY } });
+  const pending = (list.json?.pending || []).find(x => x.code === 'DEMO123456');
+  check('operator sees the pending demo pass', list.status === 200 && !!pending, `got ${list.status}`);
+  const id = pending?.id;
+  if (id) {
+    const ok = await call('POST', `/operator/reports/${id}`, { headers: { 'x-operator-key': OPERATOR_KEY }, body: { approve: true } });
+    check('operator approves it', ok.status === 200, `got ${ok.status}`);
+    const yr2 = await call('GET', '/reports?granularity=year', { token: owner });
+    check('year report opens after approval', yr2.status === 200 && !yr2.json?.locked);
+  }
+} else {
+  console.log('SKIP  operator approval (set UAT_OPERATOR_KEY to test it)');
+}
+check('wrong operator key is refused (401)',
+  (await call('GET', '/operator/reports', { headers: { 'x-operator-key': 'not-the-key-123' } })).status === 401);
+
+/* -------------------------------------------------------------- 6. owner housekeeping (sandbox shop) */
+section('6. Owner housekeeping in the Sandbox shop');
+const pname = `UAT Item ${Date.now()}`;
+const np = await call('POST', '/products', { token: sbOwner, body: { name: pname, category: 'Test', sell_price: 700, opening_qty: 5, unit_cost: 300 } });
+check('owner adds a product with opening stock', np.status === 200 && np.json?.id, `got ${np.status}`);
+check('a duplicate product name is refused (409)',
+  (await call('POST', '/products', { token: sbOwner, body: { name: pname, sell_price: 1 } })).status === 409);
+const pid = np.json?.id;
+check('owner changes its price', (await call('PATCH', `/products/${pid}/price`, { token: sbOwner, body: { sell_price: 750 } })).json?.sell_price == 750);
+const del = await sync(sbOwner, [{ type: 'delivery', client_uuid: randomUUID(), product_id: pid, qty: 3, unit_cost: 320 }]);
+check('owner receives a delivery', del.json?.results?.[0]?.ok === true);
+const wo = await sync(sbOwner, [{ type: 'write_off', client_uuid: randomUUID(), product_id: pid, qty: 1, note: 'UAT damaged' }]);
+check('owner writes one off', wo.json?.results?.[0]?.ok === true);
+const stockNow = (await call('GET', '/catalogue', { token: sbOwner })).json.products.find(p => p.product_id === pid);
+check('stock is 5 + 3 - 1 = 7', Number(stockNow?.on_hand) === 7, stockNow?.on_hand);
+check('owner deactivates the product', (await call('PATCH', `/products/${pid}/active`, { token: sbOwner, body: { active: false } })).json?.active === false);
+
+const phone = `2547${String(Date.now() + 7).slice(-8)}`;
+const ns = await call('POST', '/staff', { token: sbOwner, body: { name: 'UAT Trainee', phone, pin: '4321' } });
+check('owner adds an attendant', ns.status === 200 && ns.json?.id, `got ${ns.status}`);
+check('a phone number can only be registered once (409)',
+  (await call('POST', '/staff', { token: sbOwner, body: { name: 'Dup', phone, pin: '4321' } })).status === 409);
+check('the new attendant can sign in', !!(await login({ phone, pin: '4321' })));
+check('owner resets the attendant PIN', (await call('POST', `/staff/${ns.json.id}/reset-pin`, { token: sbOwner, body: { pin: '8765' } })).json?.reset === true);
+check('owner renames the attendant', (await call('PATCH', `/staff/${ns.json.id}`, { token: sbOwner, body: { name: 'UAT Trainee 2' } })).json?.name === 'UAT Trainee 2');
+check('an attendant with no history can be deleted', (await call('DELETE', `/staff/${ns.json.id}`, { token: sbOwner })).json?.deleted === true);
+
+const billName = `UAT bill ${Date.now()}`;
+const b = await call('POST', '/bills', { token: sbOwner, body: { name: billName, amount: 500, due_date: '2030-01-15' } });
+check('owner adds a bill', b.status === 200 && b.json?.id);
+check('owner marks it paid', (await call('POST', `/bills/${b.json?.id}/paid`, { token: sbOwner })).status === 200);
+check('marking it paid twice is refused (409)', (await call('POST', `/bills/${b.json?.id}/paid`, { token: sbOwner })).status === 409);
+
+const st = await call('GET', '/shop/settings', { token: sbOwner });
+check('owner reads shop settings', st.status === 200 && st.json?.name === 'Sandbox Practice Shop');
+const put = await call('PUT', '/shop/settings', { token: sbOwner, body: { ...st.json, default_float: 1500 } });
+check('owner saves shop settings', put.status === 200, `got ${put.status} ${put.text.slice(0, 120)}`);
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+check('owner uploads a logo', (await call('PUT', '/shop/logo', { token: sbOwner, body: { content_type: 'image/png', data_base64: png } })).status === 200);
+check('an SVG logo is refused (400)', (await call('PUT', '/shop/logo', { token: sbOwner, body: { content_type: 'image/svg+xml', data_base64: 'PHN2Zy8+' } })).status === 400);
+check('owner removes the logo', (await call('DELETE', '/shop/logo', { token: sbOwner })).status === 200);
+
+/* -------------------------------------------------------------- 7. validation */
+section('7. Bad input gets a plain answer, not a crash');
+for (const [label, method, path, body, want, token] of [
+  ['bad report date', 'GET', '/day/summary?date=2026-02-30', undefined, 400, owner],
+  ['bad report type', 'GET', '/reports?granularity=decade', undefined, 400, owner],
+  ['negative price', 'PATCH', `/products/${demoProduct.product_id}/price`, { sell_price: -5 }, 400, owner],
+  ['PIN with letters', 'POST', '/auth/change-pin', { current_pin: '1234', new_pin: 'abcd' }, 400, owner],
+  ['wrong current PIN', 'POST', '/auth/change-pin', { current_pin: '0000', new_pin: '4444' }, 409, owner],
+  ['bad phone for new staff', 'POST', '/staff', { name: 'X', phone: 'abc', pin: '1234' }, 400, sbOwner],
+  ['not a real ID', 'PATCH', '/products/not-a-uuid/price', { sell_price: 5 }, 400, owner],
+  ['M-Pesa code of the wrong length', 'POST', '/reports/purchase', { mpesa_code: 'ABC' }, 400, owner],
+  ['closing with no count', 'POST', '/shifts/close', {}, 400, att],
+  ['bad shop hours', 'PUT', '/shop/settings', { default_float: 0, open_time: '20:00', close_time: '09:00', trading_days: [1] }, 400, sbOwner],
+]) {
+  const r = await call(method, path, { token, body });
+  check(`${label} -> ${want}`, r.status === want, `got ${r.status} ${r.text.slice(0, 100)}`);
+}
+const big = Array.from({ length: 201 }, () => ({ type: 'day_count', client_uuid: randomUUID(), counted_cash: 1 }));
+check('a sync batch over 200 is refused (413)', (await sync(att, big)).status === 413);
+
+/* -------------------------------------------------------------- 8. basic performance */
+section('8. Basic performance');
+async function timeIt(n, fn) {
+  const t = [];
+  for (let i = 0; i < n; i++) { const s = performance.now(); await fn(); t.push(performance.now() - s); }
+  t.sort((a, b) => a - b);
+  return { p50: t[Math.floor(n * 0.5)], p95: t[Math.floor(n * 0.95) - 1] || t[n - 1] };
+}
+const LIMIT = Number(process.env.UAT_P95_LIMIT_MS || 1500);   // generous: Render free tier + Neon cold starts
+const cat = await timeIt(30, () => call('GET', '/catalogue', { token: att }));
+console.log(`      catalogue p50 ${cat.p50.toFixed(0)} ms, p95 ${cat.p95.toFixed(0)} ms`);
+check(`catalogue p95 under ${LIMIT} ms`, cat.p95 < LIMIT);
+const d = await timeIt(10, () => call('GET', '/dashboard', { token: owner }));
+console.log(`      dashboard p50 ${d.p50.toFixed(0)} ms, p95 ${d.p95.toFixed(0)} ms`);
+check(`dashboard p95 under ${LIMIT} ms`, d.p95 < LIMIT);
+{
+  const s = performance.now();
+  const rs = await Promise.all(Array.from({ length: 20 }, () => call('GET', '/catalogue', { token: att })));
+  const ms = performance.now() - s;
+  console.log(`      20 parallel catalogue reads in ${ms.toFixed(0)} ms`);
+  check('20 parallel reads all succeed', rs.every(r => r.status === 200));
+}
+{
+  const ops = Array.from({ length: 200 }, () => ({ type: 'day_count', client_uuid: randomUUID(), counted_cash: 1 }));
+  const s = performance.now();
+  const r = await sync(att, ops);
+  const ms = performance.now() - s;
+  console.log(`      200-operation offline batch replayed in ${ms.toFixed(0)} ms`);
+  check('a full 200-operation batch is answered for every row', r.json?.results?.length === 200);
+}
+
+/* -------------------------------------------------------------- summary */
+console.log(`\n===================================================\n  ${pass} passed, ${fail} failed\n===================================================`);
+if (fail) { console.log('Failed:\n  - ' + failures.join('\n  - ')); process.exit(1); }

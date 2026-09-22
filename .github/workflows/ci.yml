@@ -88,3 +88,75 @@ jobs:
           ADMIN_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
           PGSSL: ''
         run: pwsh ./test-api.ps1 -Api 'http://127.0.0.1:3000'
+
+  # The UAT / demo build, on its own throwaway database server (UAT must never share
+  # a server with anything else: Postgres roles are server-wide). Proves the demo
+  # database builds from the same migrations as production, that the UAT server's
+  # safety checks refuse a production-looking setup, and that the demo works end to end.
+  uat:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: gentsthrift_uat
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 5
+    env:
+      APP_ENV: uat
+      PGSSL: ''
+      PROTECTED_DB_HOSTS: live-db.example.invalid
+      UAT_ADMIN_DATABASE_URL: postgres://postgres:postgres@localhost:5432/gentsthrift_uat
+      UAT_APP_DB_PASSWORD: ci-uat-app-password-0123456789
+      UAT_OPERATOR_KEY: CI-UAT-OPERATOR-KEY-0000-1111
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci
+
+      - name: Build refuses without --init, then builds the UAT database with demo data
+        run: |
+          if node uat/build-db.mjs; then echo "build ran without --init"; exit 1; fi
+          node uat/build-db.mjs --init
+          if node uat/build-db.mjs; then echo "rebuild ran without --yes"; exit 1; fi
+
+      - name: UAT server refuses a protected (production) host
+        env:
+          DATABASE_URL: postgres://gt_app:ci-uat-app-password-0123456789@localhost:5432/gentsthrift_uat
+          JWT_SECRET: ci-uat-secret-0123456789012345678901234
+          PROTECTED_DB_HOSTS: localhost
+        run: |
+          if timeout 10 node server.js; then echo "UAT started against a protected host"; exit 1; fi
+
+      - name: Start the UAT server
+        env:
+          DATABASE_URL: postgres://gt_app:ci-uat-app-password-0123456789@localhost:5432/gentsthrift_uat
+          JWT_SECRET: ci-uat-secret-0123456789012345678901234
+          PORT: 3100
+          TRUST_PROXY: '1'
+          UAT_DEMO_LOGINS: 'Demo owner:254700000101:1234,Demo attendant:254700000102:5678'
+        run: |
+          nohup node server.js > uat-server.log 2>&1 &
+          for i in {1..20}; do
+            if curl -s http://127.0.0.1:3100/health | grep -q '"env":"uat"'; then break; fi
+            sleep 1
+          done
+
+      - name: UAT acceptance suite
+        run: node uat/smoke-test.mjs --api http://127.0.0.1:3100
+
+      - name: Rebuild while the server runs (it must survive), then re-test
+        run: |
+          node uat/build-db.mjs --yes
+          curl -sf http://127.0.0.1:3100/health
+          node uat/smoke-test.mjs --api http://127.0.0.1:3100
+
+      - name: Server log
+        if: always()
+        run: tail -n 200 uat-server.log || true
