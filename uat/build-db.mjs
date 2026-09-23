@@ -29,15 +29,19 @@
  * the running UAT web service keeps working after a reset without a redeploy.
  * ------------------------------------------------------------------------- */
 
-import { copyFile, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
-const buildDir = join(here, '.build');
+// Staged outside the repo (and so outside any OneDrive-synced tree it may sit in):
+// a folder under uat/ here would get its files locked by the sync agent moments
+// after they're written, and a plain rmdir would then fail with EPERM on Windows.
+const buildDir = await mkdtemp(join(tmpdir(), 'gt-uat-build-'));
 const args = new Set(process.argv.slice(2));
 const CHECK_ONLY = args.has('--check');
 const INIT = args.has('--init');
@@ -120,11 +124,14 @@ await client.query(await readFile(join(here, 'sql', 'uat_marker.sql'), 'utf8'));
 say('UAT marker written (gt_uat.environment)');
 await client.end();
 
-await rm(buildDir, { recursive: true, force: true });
-await mkdir(buildDir, { recursive: true });
 const files = (await readdir(root)).filter(f => isMigrationSql(f) && !SKIP.has(f)).sort();
 await copyFile(join(root, 'migrate.mjs'), join(buildDir, 'migrate.mjs'));
 for (const f of files) await copyFile(join(root, f), join(buildDir, f));
+// migrate.mjs now lives outside the project tree, so plain ESM resolution of its
+// bare `import pg from 'pg'` won't find node_modules by walking up from there.
+// A junction back to the real node_modules fixes that without needing admin
+// rights on Windows (unlike a symbolic link) and without copying node_modules.
+await symlink(join(root, 'node_modules'), join(buildDir, 'node_modules'), 'junction');
 say(`staged migrate.mjs + ${files.length} migrations (left out: ${[...SKIP].join(', ')})`);
 
 const code = await new Promise(resolve => {
@@ -137,7 +144,11 @@ const code = await new Promise(resolve => {
   child.stderr.on('data', d => process.stderr.write(redact(d)));
   child.on('close', resolve);
 });
-await rm(buildDir, { recursive: true, force: true });
+// The database work is already done by this point -- a leftover staging folder of
+// copied .sql files (no secrets in it) is untidy, never unsafe, so failing to
+// delete it must not abort a build that otherwise succeeded.
+await rm(buildDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  .catch(e => say(`could not remove ${buildDir} (${e.message}) -- harmless, ignoring`));
 if (code !== 0) die(`migrate.mjs failed (exit ${code}). The database is marked as UAT, so after fixing the error run again with --yes.`);
 
 const c2 = new pg.Client({ connectionString: URL_, ssl });
