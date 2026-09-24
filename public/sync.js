@@ -524,6 +524,13 @@ export class SyncClient {
     });
   }
 
+  async setProductPrice(productId, sellPrice) {
+    return this.authRequest(`/products/${productId}/price`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sell_price: Number(sellPrice) }),
+    });
+  }
+
   async createBill({ name, amount, due_date }) {
     return this.authRequest('/bills', {
       method: 'POST',

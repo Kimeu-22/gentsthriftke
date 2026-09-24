@@ -857,7 +857,7 @@ app.post('/sales/:id/void', { preHandler: [app.auth, app.ownerOnly] }, withError
 app.get('/products', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
   return await asStaff(req.staff, async c => ({
     products: (await c.query(
-      `SELECT id, name, category, active FROM product ORDER BY name`)).rows,
+      `SELECT id, name, category, sell_price, active FROM product ORDER BY name`)).rows,
   }));
 }));
 
