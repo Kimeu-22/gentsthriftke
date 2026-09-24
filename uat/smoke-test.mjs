@@ -143,6 +143,15 @@ check('demo shop sees none of the sandbox products', !products.some(p => p.name.
 const demoProduct = products.find(p => Number(p.on_hand) >= 3) || products[0];
 const cross = await call('PATCH', `/products/${demoProduct.product_id}/price`, { token: sbOwner, body: { sell_price: 1 } });
 check('sandbox owner cannot re-price a demo-shop product (404)', cross.status === 404, `got ${cross.status}`);
+const manage = await call('GET', '/products', { token: owner });
+const managed = (manage.json?.products || []).find(p => p.id === demoProduct.product_id);
+check('Manage products lists each price', manage.status === 200 && Number(managed?.sell_price) === Number(demoProduct.sell_price), JSON.stringify(managed));
+check('an attendant cannot re-price a product (403)', (await call('PATCH', `/products/${demoProduct.product_id}/price`, { token: att, body: { sell_price: 1 } })).status === 403);
+const newPrice = Number(demoProduct.sell_price) + 50;
+const repriced = await call('PATCH', `/products/${demoProduct.product_id}/price`, { token: owner, body: { sell_price: newPrice } });
+const seenAt = (await call('GET', '/catalogue', { token: att })).json?.products?.find(p => p.product_id === demoProduct.product_id);
+check('owner changes a price and the catalogue shows it', repriced.status === 200 && Number(seenAt?.sell_price) === newPrice, `got ${repriced.status}, catalogue ${seenAt?.sell_price}`);
+await call('PATCH', `/products/${demoProduct.product_id}/price`, { token: owner, body: { sell_price: Number(demoProduct.sell_price) } });
 const sbStaff = await call('GET', '/staff', { token: sbOwner });
 check('sandbox team list shows only sandbox staff', (sbStaff.json?.staff || []).every(s => s.name.startsWith('Sandbox')));
 const crossSale = await sync(sbAtt, [{ type: 'sale', client_uuid: randomUUID(),

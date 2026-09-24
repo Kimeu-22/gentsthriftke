@@ -1237,16 +1237,33 @@
       if (!wrap) return;
       try {
         manageProducts = await sync.listProducts();
-        wrap.innerHTML = manageProducts.length ? `<div class="table-wrap stack-sm"><table><thead><tr><th>Name</th><th>Category</th><th>Status</th><th></th></tr></thead><tbody>
+        wrap.innerHTML = manageProducts.length ? `<div class="table-wrap stack-sm"><table><thead><tr><th>Name</th><th>Category</th><th>Price</th><th>Status</th><th></th></tr></thead><tbody>
           ${manageProducts.map(product => `<tr>
             <td data-label="Name"><span class="nm">${escapeHtml(product.name)}</span></td>
             <td data-label="Category">${escapeHtml(product.category)}</td>
+            <td data-label="Price">${money(product.sell_price)}</td>
             <td data-label="Status"><span class="pill ${product.active ? 'ok' : ''}">${product.active ? 'Active' : 'Deactivated'}</span></td>
-            <td data-label="" class="t-actions"><div class="row"><button class="btn small ${product.active ? 'ghost' : 'secondary'}" data-toggle-product="${product.id}" data-active="${product.active}">${product.active ? 'Deactivate' : 'Reactivate'}</button></div></td>
+            <td data-label="" class="t-actions"><div class="row"><button class="btn small secondary" data-price-product="${product.id}">Change price</button><button class="btn small ${product.active ? 'ghost' : 'secondary'}" data-toggle-product="${product.id}" data-active="${product.active}">${product.active ? 'Deactivate' : 'Reactivate'}</button></div></td>
           </tr>`).join('')}
         </tbody></table></div>` : '<div class="empty">No products yet.</div>';
         wrap.querySelectorAll('[data-toggle-product]').forEach(button => button.onclick = () => toggleProductActive(button.dataset.toggleProduct, button.dataset.active !== 'true'));
+        wrap.querySelectorAll('[data-price-product]').forEach(button => button.onclick = () => changeProductPrice(button.dataset.priceProduct));
       } catch (error) { wrap.innerHTML = `<div class="error">${escapeHtml(error.message)}</div>`; }
+    }
+
+    async function changeProductPrice(productId) {
+      const product = manageProducts.find(p => p.id === productId);
+      if (!product) return;
+      const entered = await askForAmount(`New selling price for ${product.name}. Now ${money(product.sell_price)}. Past sales keep the price they were made at.`, 'New price (KES)');
+      if (entered === null) return;
+      const price = Number(entered);
+      if (entered === '' || !Number.isFinite(price) || price < 0) return toast('Enter a valid price.');
+      try {
+        await sync.setProductPrice(productId, price);
+        products = await sync.refreshCatalogue();
+        toast(`${product.name} is now ${money(price)}.`);
+        renderStock();
+      } catch (error) { toast(error.message); }
     }
 
     async function toggleProductActive(productId, nextActive) {
