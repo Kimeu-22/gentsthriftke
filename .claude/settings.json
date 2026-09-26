@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Bash(node migrate.mjs:*)",
+      "Bash(npm run db:reset:*)",
+      "Bash(npm run db:setup:*)",
+      "Bash(npm run test:api:*)",
+      "Bash(npm run import:excel:*)",
+      "Bash(npm run backfill:sales-entry:*)"
+    ]
+  }
+}
