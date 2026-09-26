@@ -17,3 +17,12 @@ npm-debug.log*
 # UAT: real UAT secrets live only in .env.uat (never committed); build scratch space
 .env.uat
 uat/.build/
+
+# security audit reports and probes (security-auditor)
+security/
+
+# real client shop data used during onboarding (shop-onboarder)
+onboarding/
+
+# per-agent memory: local scratch, not shared
+.claude/agent-memory/
