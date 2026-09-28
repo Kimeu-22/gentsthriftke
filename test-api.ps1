@@ -930,6 +930,48 @@ if ($env:ADMIN_DATABASE_URL) {
 }
 
 Write-Host ''
+Write-Host '=== deactivation takes effect at once (GT-UAT-003) ==='
+# A throwaway attendant, not the shared $attToken used everywhere else in this file --
+# they get deactivated at the end of this block and must not affect any other test.
+$deactPhone = '2547' + (Get-Random -Minimum 10000000 -Maximum 99999999)
+$deactNew = Invoke-Json -Method POST -Uri "$Api/staff" -Token $ownerToken -Body @{ name = 'Temp Attendant'; phone = $deactPhone; pin = '2468' }
+if ($deactNew.StatusCode -eq 200) {
+    $deactId = $deactNew.Data.id
+    $deactLogin = Invoke-Json -Method POST -Uri "$Api/auth/login" -Body @{ phone = $deactPhone; pin = '2468' }
+    $deactToken = $deactLogin.Data.token
+
+    $before = Invoke-Json -Method GET -Uri "$Api/catalogue" -Token $deactToken
+    if ($before.StatusCode -eq 200 -and $before.Data.products.Count -gt 0) { Write-Host 'PASS  active attendant sees the catalogue'; $script:pass++ } else { Write-Host 'FAIL  active attendant should see the catalogue'; $script:fail++ }
+    $openShift = Invoke-Json -Method POST -Uri "$Api/shifts/open" -Token $deactToken -Body @{ opening_float = 0 }
+    Add-Check -Label 'active attendant opens a shift' -Expected 200 -Actual $openShift.StatusCode
+
+    Add-Check -Label 'owner deactivates the attendant' -Expected 200 -Actual (Invoke-Api -Method PATCH -Uri "$Api/staff/$deactId/active" -Headers $ownerH -Body '{"active":false}').StatusCode
+
+    # Same token as before -- this is the whole point: it must stop working at once, not in up to 30 days.
+    $after = Invoke-Json -Method GET -Uri "$Api/catalogue" -Token $deactToken
+    if ($after.StatusCode -eq 200 -and $after.Data.products.Count -eq 0) { Write-Host 'PASS  deactivated attendant''s stale token sees an empty catalogue'; $script:pass++ } else { Write-Host "FAIL  stale token still sees the catalogue: $($after.Data | ConvertTo-Json -Compress)"; $script:fail++ }
+
+    $shiftGone = Invoke-Json -Method GET -Uri "$Api/shifts/current" -Token $deactToken
+    if ($shiftGone.StatusCode -eq 200 -and $shiftGone.Data.open -eq $false) { Write-Host 'PASS  deactivated attendant''s own open shift is no longer visible'; $script:pass++ } else { Write-Host "FAIL  stale token still sees its shift: $($shiftGone.Data | ConvertTo-Json -Compress)"; $script:fail++ }
+
+    # Checking the error text too, not just ok:false -- a coincidental "not enough stock"
+    # rejection would also be ok:false, and would not prove this fix actually did anything.
+    # toHttp() maps 42501 to this fixed message regardless of the raw DB text, so that's
+    # what actually reaches the client -- match on that, not the RAISE message.
+    $wo = Invoke-Json -Method POST -Uri "$Api/sync" -Token $deactToken -Body @{ operations = @(@{ type = 'write_off'; client_uuid = [guid]::NewGuid().ToString(); product_id = $socks; qty = 1 }) }
+    $woResult = $wo.Data.results[0]
+    if ($wo.StatusCode -eq 200 -and $woResult.ok -eq $false -and $woResult.retryable -eq $false -and $woResult.error -eq 'Not allowed for your role') { Write-Host "PASS  deactivated attendant's write-off is refused, not retried ($($woResult.error))"; $script:pass++ } else { Write-Host "FAIL  write-off not cleanly refused: $($woResult | ConvertTo-Json -Compress)"; $script:fail++ }
+
+    $saleAfter = Invoke-Json -Method POST -Uri "$Api/sync" -Token $deactToken -Body @{ operations = @(@{ type = 'sale'; client_uuid = [guid]::NewGuid().ToString(); lines = @(@{ product_id = $socks; qty = 1; unit_price = 100 }); payments = @() }) }
+    $saleResult = $saleAfter.Data.results[0]
+    if ($saleAfter.StatusCode -eq 200 -and $saleResult.ok -eq $false -and $saleResult.retryable -eq $false -and $saleResult.error -eq 'Not allowed for your role') { Write-Host 'PASS  deactivated attendant cannot record a sale'; $script:pass++ } else { Write-Host "FAIL  sale should have been refused for no longer being active staff: $($saleResult | ConvertTo-Json -Compress)"; $script:fail++ }
+
+    Add-Check -Label 'deactivated attendant cannot close their shift' -Expected 409 -Actual (Invoke-Json -Method POST -Uri "$Api/shifts/close" -Token $deactToken -Body @{ counted_cash = 0 }).StatusCode
+} else {
+    Write-Host "FAIL  could not create the throwaway attendant for this test: $($deactNew.Data)"; $script:fail++
+}
+
+Write-Host ''
 Write-Host '==================================================='
 Write-Host "  $script:pass passed, $script:fail failed"
 Write-Host '==================================================='
