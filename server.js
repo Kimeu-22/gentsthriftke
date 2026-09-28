@@ -234,7 +234,14 @@ app.post('/auth/login', withErrors(async (req, reply) => {
     `SELECT id, name, phone, role, shop_id FROM fn_authenticate_staff($1, $2)`,
     [String(phone), String(pin)]);
 
-  if (!rows.length) { noteFailure(phone); return reply.code(401).send({ error: 'Wrong phone or PIN' }); }
+  if (!rows.length) {
+    noteFailure(phone);
+    // Only true when phone AND pin are both correct for a deactivated row, so this
+    // never tells someone who doesn't know the PIN that the account even exists.
+    const { rows: deact } = await pool.query(`SELECT fn_login_deactivated($1, $2) AS d`, [String(phone), String(pin)]);
+    if (deact[0]?.d) return reply.code(403).send({ error: 'You are no longer an attendant at this shop' });
+    return reply.code(401).send({ error: 'Wrong phone or PIN' });
+  }
   attempts.delete(phone);
 
   const staff = rows[0];

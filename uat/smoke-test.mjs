@@ -101,7 +101,12 @@ if (!owner || !att || !sbOwner || !sbAtt) {
   process.exit(1);
 }
 check('wrong PIN is refused (401)', (await call('POST', '/auth/login', { body: { ...DEMO.owner, pin: '0000' } })).status === 401);
-check('deactivated former attendant cannot sign in (401)', (await call('POST', '/auth/login', { body: DEMO.former })).status === 401);
+// GT-UAT-003: the right phone+PIN for a deactivated account now says why (403), not a
+// generic 401 -- was 401 before this fix, updated deliberately, not loosened.
+const formerLogin = await call('POST', '/auth/login', { body: DEMO.former });
+check('deactivated former attendant cannot sign in, and is told why (403)',
+  formerLogin.status === 403 && formerLogin.json?.error === 'You are no longer an attendant at this shop',
+  `got ${formerLogin.status} ${formerLogin.text.slice(0, 120)}`);
 check('missing phone/PIN is refused (400)', (await call('POST', '/auth/login', { body: { phone: DEMO.owner.phone } })).status === 400);
 check('no token is refused (401)', (await call('GET', '/catalogue')).status === 401);
 check('forged token is refused (401)', (await call('GET', '/catalogue', { token: 'eyJhbGciOiJIUzI1NiJ9.e30.bad' })).status === 401);
@@ -270,6 +275,45 @@ const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
 check('owner uploads a logo', (await call('PUT', '/shop/logo', { token: sbOwner, body: { content_type: 'image/png', data_base64: png } })).status === 200);
 check('an SVG logo is refused (400)', (await call('PUT', '/shop/logo', { token: sbOwner, body: { content_type: 'image/svg+xml', data_base64: 'PHN2Zy8+' } })).status === 400);
 check('owner removes the logo', (await call('DELETE', '/shop/logo', { token: sbOwner })).status === 200);
+
+/* ---------------------------------------------------------- 6b. deactivation takes effect at once */
+const deactPhone = `2547${String(Date.now() + 11).slice(-8)}`;
+const deactStaff = await call('POST', '/staff', { token: sbOwner, body: { name: 'UAT Leaver', phone: deactPhone, pin: '3344' } });
+check('owner adds a soon-to-be-deactivated attendant', deactStaff.status === 200 && deactStaff.json?.id, `got ${deactStaff.status}`);
+const deactProduct = await call('POST', '/products', { token: sbOwner, body: { name: `UAT Leaver Item ${Date.now()}`, sell_price: 200, opening_qty: 5, unit_cost: 50 } });
+const deactPid = deactProduct.json?.id;
+const deactToken = await signIn('the soon-to-be-deactivated attendant signs in', { phone: deactPhone, pin: '3344' });
+const beforeCat = await call('GET', '/catalogue', { token: deactToken });
+check('while active, the attendant sees the catalogue', beforeCat.status === 200 && beforeCat.json?.products?.length > 0);
+const deactOpen = await call('POST', '/shifts/open', { token: deactToken, body: { opening_float: 0 } });
+check('while active, the attendant opens a shift', deactOpen.status === 200, `got ${deactOpen.status}`);
+check('owner deactivates the attendant (GT-UAT-003)',
+  (await call('PATCH', `/staff/${deactStaff.json.id}/active`, { token: sbOwner, body: { active: false } })).json?.active === false);
+// Same token as before this point on -- the whole defect was that it kept working for up to 30 days.
+const afterCat = await call('GET', '/catalogue', { token: deactToken });
+check("deactivated attendant's stale token sees an empty catalogue, not the shop's stock",
+  afterCat.status === 200 && afterCat.json?.products?.length === 0, `got ${afterCat.json?.products?.length} products`);
+const afterShift = await call('GET', '/shifts/current', { token: deactToken });
+check("deactivated attendant's own open shift is no longer visible", afterShift.json?.open === false, JSON.stringify(afterShift.json));
+const deactWO = await sync(deactToken, [{ type: 'write_off', client_uuid: randomUUID(), product_id: deactPid, qty: 1 }]);
+check('deactivated attendant cannot write off stock, and it is not retried',
+  deactWO.json?.results?.[0]?.ok === false && deactWO.json.results[0].retryable === false, JSON.stringify(deactWO.json?.results?.[0]));
+const deactSale = await sync(deactToken, [{ type: 'sale', client_uuid: randomUUID(), lines: [{ product_id: deactPid, qty: 1, unit_price: 200 }], payments: [] }]);
+check('deactivated attendant cannot record a sale', deactSale.json?.results?.[0]?.ok === false, JSON.stringify(deactSale.json?.results?.[0]));
+const deactClose = await call('POST', '/shifts/close', { token: deactToken, body: { counted_cash: 0 } });
+check('deactivated attendant cannot close their own shift (409)', deactClose.status === 409, `got ${deactClose.status}`);
+
+// A fresh sign-in (not a stale token) with the right PIN must say why, not a generic auth error.
+const deactRelogin = await call('POST', '/auth/login', { body: { phone: deactPhone, pin: '3344' } });
+check('a deactivated account signing in with the right PIN is told why',
+  deactRelogin.status === 403 && deactRelogin.json?.error === 'You are no longer an attendant at this shop',
+  `got ${deactRelogin.status} ${deactRelogin.text.slice(0, 120)}`);
+// A WRONG PIN for that same account must still say the generic thing -- telling a
+// guesser "this account exists but is deactivated" would be a new information leak.
+const deactWrongPin = await call('POST', '/auth/login', { body: { phone: deactPhone, pin: '0000' } });
+check('a wrong PIN for a deactivated account reveals nothing extra',
+  deactWrongPin.status === 401 && deactWrongPin.json?.error === 'Wrong phone or PIN',
+  `got ${deactWrongPin.status} ${deactWrongPin.text.slice(0, 120)}`);
 
 /* -------------------------------------------------------------- 7. validation */
 section('7. Bad input gets a plain answer, not a crash');
