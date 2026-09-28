@@ -549,6 +549,18 @@ export class SyncClient {
     });
   }
 
+  async listPendingWriteoffs() {
+    const result = await this.authRequest('/writeoffs/pending');
+    return result.requests || [];
+  }
+
+  async decideWriteoff(requestId, approve, note) {
+    return this.authRequest(`/writeoffs/${requestId}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ approve: !!approve, note: note || undefined }),
+    });
+  }
+
   async createBill({ name, amount, due_date }) {
     return this.authRequest('/bills', {
       method: 'POST',

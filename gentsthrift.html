@@ -1215,6 +1215,12 @@
           <label class="field"><span>Quantity</span><input id="movement-qty" type="number" min="1" placeholder="0"></label>
           <label class="field"><span>Unit cost <span class="hint">delivery only</span></span><input id="movement-cost" type="number" min="0" placeholder="KES"></label>
           <button id="record-movement" class="btn">Save movement</button></div>` }) : ''}
+        ${role === 'attendant' ? foldTile({ id: 'request-writeoff', eyebrow: 'Stock', title: 'Report a write-off', glance: 'Damaged, lost or unsellable stock', body: `<div class="form-grid">
+          <label class="field"><span>Product</span><select id="writeoff-product">${products.map(p => `<option value="${p.product_id}">${escapeHtml(p.name)}</option>`).join('')}</select></label>
+          <label class="field"><span>Quantity</span><input id="writeoff-qty" type="number" min="1" placeholder="0"></label>
+          <label class="field"><span>Note <span class="hint">optional</span></span><input id="writeoff-note" placeholder="What happened"></label>
+          <button id="request-writeoff" class="btn">Send for approval</button></div>` }) : ''}
+        ${role === 'owner' ? foldTile({ id: 'pending-writeoffs', eyebrow: 'Owner actions', title: 'Pending write-offs', glance: 'Approve or refuse what attendants have flagged', body: `<div id="pending-writeoffs-wrap"><div class="skeleton"><i></i><i></i></div></div>` }) : ''}
         ${role === 'owner' ? foldTile({ id: 'add-product', eyebrow: 'Owner actions', title: 'Add a new product', glance: 'Put a new item in the catalogue', body: `<div class="form-grid">
           <label class="field"><span>Name</span><input id="new-product-name" placeholder="e.g. Denim Jackets"></label>
           <label class="field"><span>Category</span><input id="new-product-category" placeholder="e.g. Jackets"></label>
@@ -1228,8 +1234,67 @@
       $('#close-day').onclick = closeDayFlow;
       if (shiftOpen) $('#close-shift').onclick = closeShift; else $('#open-shift').onclick = openShiftFromStock;
       if (role === 'owner') $('#record-movement').onclick = recordMovement;
+      if (role === 'attendant') $('#request-writeoff').onclick = requestWriteoff;
       if (role === 'owner') $('#add-product').onclick = addNewProduct;
       if (role === 'owner') renderManageProducts();
+      if (role === 'owner') renderPendingWriteoffs();
+    }
+
+    async function requestWriteoff() {
+      const productId = $('#writeoff-product').value;
+      const qty = Number($('#writeoff-qty').value);
+      if (!qty || qty < 1) return toast('Enter a positive quantity.');
+      const note = $('#writeoff-note').value.trim();
+      const operation = { type: 'write_off', client_uuid: makeUuid(), product_id: productId, qty, note: note || undefined };
+      try {
+        await sync.queue(operation);
+        toast(navigator.onLine ? 'Sent to the owner for approval. Stock updates once approved.' : 'Saved on this phone. It will sync when you are online.');
+        $('#writeoff-qty').value = '';
+        $('#writeoff-note').value = '';
+      } catch (error) { toast(error.message); }
+    }
+
+    async function renderPendingWriteoffs() {
+      const wrap = $('#pending-writeoffs-wrap');
+      if (!wrap) return;
+      try {
+        const requests = await sync.listPendingWriteoffs();
+        wrap.innerHTML = requests.length ? `<div class="table-wrap stack-sm"><table><thead><tr><th>Product</th><th>Qty</th><th>Note</th><th>By</th><th></th></tr></thead><tbody>
+          ${requests.map(r => `<tr>
+            <td data-label="Product"><span class="nm">${escapeHtml(r.product_name)}</span></td>
+            <td data-label="Qty">${r.qty}</td>
+            <td data-label="Note">${escapeHtml(r.note || '—')}</td>
+            <td data-label="By">${escapeHtml(r.staff_name)}</td>
+            <td data-label="" class="t-actions"><div class="row">
+              <button class="btn small secondary" data-approve-writeoff="${r.id}">Approve</button>
+              <button class="linkbtn" data-reject-toggle="${r.id}">Refuse</button>
+            </div>
+            <div class="pay-form" data-reject-form="${r.id}" hidden>
+              <input type="text" placeholder="Reason (required)" aria-label="Reason">
+              <button class="btn ghost small" data-reject-writeoff="${r.id}">Confirm refusal</button>
+            </div></td>
+          </tr>`).join('')}
+        </tbody></table></div>` : '<div class="empty">No write-offs waiting.</div>';
+        wrap.querySelectorAll('[data-approve-writeoff]').forEach(button => button.onclick = () => decideWriteoff(button.dataset.approveWriteoff, true));
+        wrap.querySelectorAll('[data-reject-toggle]').forEach(link => link.onclick = () => {
+          const form = link.closest('td').querySelector('[data-reject-form]');
+          form.hidden = !form.hidden;
+        });
+        wrap.querySelectorAll('[data-reject-writeoff]').forEach(button => button.onclick = () => {
+          const form = button.closest('[data-reject-form]');
+          decideWriteoff(button.dataset.rejectWriteoff, false, form.querySelector('input').value);
+        });
+      } catch (error) { wrap.innerHTML = `<div class="error">${escapeHtml(error.message)}</div>`; }
+    }
+
+    async function decideWriteoff(requestId, approve, note) {
+      if (!approve && !(note || '').trim()) return toast('Say why this write-off is being refused.');
+      try {
+        await sync.decideWriteoff(requestId, approve, note);
+        toast(approve ? 'Write-off approved.' : 'Write-off refused.');
+        products = await sync.refreshCatalogue();
+        renderStock();
+      } catch (error) { toast(error.message); }
     }
 
     async function renderManageProducts() {
