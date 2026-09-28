@@ -241,3 +241,24 @@ END;
 $$;
 REVOKE ALL ON FUNCTION sp_receive_stock(uuid,uuid,integer,numeric,uuid,timestamptz,text) FROM PUBLIC, gt_attendant;
 GRANT EXECUTE ON FUNCTION sp_receive_stock(uuid,uuid,integer,numeric,uuid,timestamptz,text) TO gt_owner;
+
+-- ============================================================================
+-- Telling a deactivated attendant the truth at sign-in, without telling an
+-- attacker anything. fn_authenticate_staff already refuses a deactivated
+-- account (WHERE ... AND active), same as a wrong phone or PIN -- /auth/login
+-- cannot tell those apart today, so it says "Wrong phone or PIN" every time.
+-- This only fires when the PHONE AND PIN ARE BOTH CORRECT for an inactive
+-- row: someone who does not know the PIN learns nothing new, but the
+-- account's own former holder gets told why, not a generic auth error.
+-- Called from gt_app directly, before any SET LOCAL ROLE, same as
+-- fn_authenticate_staff itself.
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION fn_login_deactivated(p_phone text, p_pin text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM staff WHERE phone = p_phone AND NOT active AND pin_hash = crypt(p_pin, pin_hash)
+  );
+$$;
+REVOKE ALL ON FUNCTION fn_login_deactivated(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION fn_login_deactivated(text, text) TO gt_app;

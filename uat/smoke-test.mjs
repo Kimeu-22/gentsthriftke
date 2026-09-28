@@ -101,7 +101,12 @@ if (!owner || !att || !sbOwner || !sbAtt) {
   process.exit(1);
 }
 check('wrong PIN is refused (401)', (await call('POST', '/auth/login', { body: { ...DEMO.owner, pin: '0000' } })).status === 401);
-check('deactivated former attendant cannot sign in (401)', (await call('POST', '/auth/login', { body: DEMO.former })).status === 401);
+// GT-UAT-003: the right phone+PIN for a deactivated account now says why (403), not a
+// generic 401 -- was 401 before this fix, updated deliberately, not loosened.
+const formerLogin = await call('POST', '/auth/login', { body: DEMO.former });
+check('deactivated former attendant cannot sign in, and is told why (403)',
+  formerLogin.status === 403 && formerLogin.json?.error === 'You are no longer an attendant at this shop',
+  `got ${formerLogin.status} ${formerLogin.text.slice(0, 120)}`);
 check('missing phone/PIN is refused (400)', (await call('POST', '/auth/login', { body: { phone: DEMO.owner.phone } })).status === 400);
 check('no token is refused (401)', (await call('GET', '/catalogue')).status === 401);
 check('forged token is refused (401)', (await call('GET', '/catalogue', { token: 'eyJhbGciOiJIUzI1NiJ9.e30.bad' })).status === 401);
@@ -297,6 +302,18 @@ const deactSale = await sync(deactToken, [{ type: 'sale', client_uuid: randomUUI
 check('deactivated attendant cannot record a sale', deactSale.json?.results?.[0]?.ok === false, JSON.stringify(deactSale.json?.results?.[0]));
 const deactClose = await call('POST', '/shifts/close', { token: deactToken, body: { counted_cash: 0 } });
 check('deactivated attendant cannot close their own shift (409)', deactClose.status === 409, `got ${deactClose.status}`);
+
+// A fresh sign-in (not a stale token) with the right PIN must say why, not a generic auth error.
+const deactRelogin = await call('POST', '/auth/login', { body: { phone: deactPhone, pin: '3344' } });
+check('a deactivated account signing in with the right PIN is told why',
+  deactRelogin.status === 403 && deactRelogin.json?.error === 'You are no longer an attendant at this shop',
+  `got ${deactRelogin.status} ${deactRelogin.text.slice(0, 120)}`);
+// A WRONG PIN for that same account must still say the generic thing -- telling a
+// guesser "this account exists but is deactivated" would be a new information leak.
+const deactWrongPin = await call('POST', '/auth/login', { body: { phone: deactPhone, pin: '0000' } });
+check('a wrong PIN for a deactivated account reveals nothing extra',
+  deactWrongPin.status === 401 && deactWrongPin.json?.error === 'Wrong phone or PIN',
+  `got ${deactWrongPin.status} ${deactWrongPin.text.slice(0, 120)}`);
 
 /* -------------------------------------------------------------- 7. validation */
 section('7. Bad input gets a plain answer, not a crash');

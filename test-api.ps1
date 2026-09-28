@@ -967,6 +967,17 @@ if ($deactNew.StatusCode -eq 200) {
     if ($saleAfter.StatusCode -eq 200 -and $saleResult.ok -eq $false -and $saleResult.retryable -eq $false -and $saleResult.error -eq 'Not allowed for your role') { Write-Host 'PASS  deactivated attendant cannot record a sale'; $script:pass++ } else { Write-Host "FAIL  sale should have been refused for no longer being active staff: $($saleResult | ConvertTo-Json -Compress)"; $script:fail++ }
 
     Add-Check -Label 'deactivated attendant cannot close their shift' -Expected 409 -Actual (Invoke-Json -Method POST -Uri "$Api/shifts/close" -Token $deactToken -Body @{ counted_cash = 0 }).StatusCode
+
+    # A fresh sign-in attempt (not a stale token) with the right PIN must say why, not "session expired".
+    # Invoke-Json only parses the body on a 200, so parse the raw string ourselves for these non-200s.
+    $deactRelogin = Invoke-Json -Method POST -Uri "$Api/auth/login" -Body @{ phone = $deactPhone; pin = '2468' }
+    $deactReloginBody = try { $deactRelogin.Data | ConvertFrom-Json } catch { $null }
+    if ($deactRelogin.StatusCode -eq 403 -and $deactReloginBody.error -eq 'You are no longer an attendant at this shop') { Write-Host 'PASS  a deactivated account signing in with the right PIN is told why'; $script:pass++ } else { Write-Host "FAIL  wrong response for a deactivated account's correct PIN: $($deactRelogin.StatusCode) $($deactRelogin.Data)"; $script:fail++ }
+    # A WRONG PIN for that same (deactivated) account must still say the generic thing --
+    # telling a guesser "this account exists but is deactivated" would be a new leak.
+    $deactWrongPin = Invoke-Json -Method POST -Uri "$Api/auth/login" -Body @{ phone = $deactPhone; pin = '0000' }
+    $deactWrongPinBody = try { $deactWrongPin.Data | ConvertFrom-Json } catch { $null }
+    if ($deactWrongPin.StatusCode -eq 401 -and $deactWrongPinBody.error -eq 'Wrong phone or PIN') { Write-Host 'PASS  a wrong PIN for a deactivated account reveals nothing extra'; $script:pass++ } else { Write-Host "FAIL  wrong PIN leaked deactivation status: $($deactWrongPin.StatusCode) $($deactWrongPin.Data)"; $script:fail++ }
 } else {
     Write-Host "FAIL  could not create the throwaway attendant for this test: $($deactNew.Data)"; $script:fail++
 }

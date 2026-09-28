@@ -96,7 +96,11 @@ export class SyncClient {
     this.db = null;
   }
 
-  async authRequest(path, options = {}) {
+  // Shared by authRequest and login: does the fetch, parses the body, throws a plain
+  // Error on a network failure. Does NOT special-case 401 -- that meaning differs
+  // between the two callers (an existing session going stale vs. a login attempt
+  // that was simply refused), so each decides that for itself.
+  async _rawRequest(path, options = {}) {
     const headers = new Headers(options.headers || {});
     headers.set('content-type', 'application/json');
     if (this.session?.token) headers.set('authorization', `Bearer ${this.session.token}`);
@@ -112,6 +116,11 @@ export class SyncClient {
     const text = await response.text();
     let body = {};
     try { body = text ? JSON.parse(text) : {}; } catch { body = { error: text }; }
+    return { response, body };
+  }
+
+  async authRequest(path, options = {}) {
+    const { response, body } = await this._rawRequest(path, options);
 
     if (response.status === 401) {
       await this.logout({ notify: false });
@@ -128,10 +137,19 @@ export class SyncClient {
   }
 
   async login(phone, pin) {
-    const result = await this.authRequest('/auth/login', {
+    // Deliberately not authRequest(): a login attempt being refused (wrong PIN,
+    // deactivated, locked out) is not a session expiring, and the caller needs the
+    // server's real message (e.g. "You are no longer an attendant at this shop"),
+    // not a generic "sign in again" -- see gentsthrift.html's login form handler.
+    const { response, body: result } = await this._rawRequest('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ phone: String(phone).trim(), pin: String(pin) }),
     });
+    if (!response.ok) {
+      const error = new Error(result.error || `Request failed (${response.status})`);
+      error.status = response.status;
+      throw error;
+    }
     this.session = result;
     await transaction(this.db, ['auth'], 'readwrite', tx => {
       tx.objectStore('auth').put({ key: AUTH_KEY, ...result });
