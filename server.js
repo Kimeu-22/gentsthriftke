@@ -126,6 +126,16 @@ async function asStaff(staff, fn) {
   try {
     await c.query('BEGIN');
     await c.query('SELECT set_config($1,$2,true)', ['app.staff_id', staff.id]);
+    // A real request through this server, as opposed to a trusted admin script
+    // (uat/sql/demo_seed.sql, backfill-sales-entry.mjs) calling the same SQL
+    // functions directly. Set here rather than checked via session_user/role,
+    // because a custom GUC is the one thing that survives a SECURITY DEFINER
+    // function's owner-switch intact -- current_user/current_role inside one
+    // always report the function's owner, never what SET ROLE established in
+    // the caller, and the connecting Postgres login role isn't a reliable
+    // signal either (CI's own test job runs this server as the postgres
+    // superuser, not gt_app, on purpose -- see GT-SEC-002).
+    await c.query("SELECT set_config('app.live_call','true',true)");
     await c.query(`SET LOCAL ROLE ${staff.role === 'owner' ? 'gt_owner' : 'gt_attendant'}`);
     const out = await fn(c);
     await c.query('COMMIT');

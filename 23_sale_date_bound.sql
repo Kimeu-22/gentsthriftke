@@ -30,15 +30,22 @@
 -- enforcing this bound the moment FORCE ROW LEVEL SECURITY is ever turned on,
 -- which the audit report flags as a separate, bigger decision -- GT-SEC-003/004).
 --
--- The bound only applies to a real live-app call (session_user = 'gt_app'), not
--- a trusted admin script: uat/sql/demo_seed.sql deliberately backdates realistic
--- attendant sales across ~6 weeks, connected via UAT_ADMIN_DATABASE_URL (never
--- gt_app), same as backfill-sales-entry.mjs already bypasses sp_record_sale
--- entirely for the same reason. session_user (unlike current_user, which a
--- SECURITY DEFINER function always reports as its owner) reflects the actual
--- authenticated connection and cannot be forged by a client that only ever
--- connects as gt_app -- this is the exact same boundary the whole security
--- model already relies on (server.js only ever holds the gt_app credential).
+-- The bound only applies to a real live-app call, not a trusted admin script:
+-- uat/sql/demo_seed.sql deliberately backdates realistic attendant sales across
+-- ~6 weeks, connected via UAT_ADMIN_DATABASE_URL, same as backfill-sales-entry.mjs
+-- already bypasses sp_record_sale entirely for the same reason.
+--
+-- This is signalled by the app.live_call GUC, which server.js's asStaff() sets
+-- on every real request (see the comment there) -- NOT by session_user or the
+-- connecting Postgres role, which was this migration's first version and was
+-- wrong: CI's own test job runs this server connected as the postgres
+-- superuser rather than gt_app (a legitimate simplification for a disposable
+-- database), so a session_user check silently never fired there, and inside a
+-- SECURITY DEFINER function current_user/current_role always report the
+-- function's OWNER, never what the caller's SET LOCAL ROLE established -- so
+-- neither reflects "was this really asStaff() calling in". A custom GUC is
+-- the one thing that survives the SECURITY DEFINER boundary intact, exactly
+-- like app.staff_id already does for current_staff().
 --
 -- This is a copy of sp_record_sale from 22_sale_price_check.sql (already on
 -- main) with that one change: never re-run 06_/14_/15_/19_/20_/22_ after this
@@ -105,9 +112,10 @@ BEGIN
   -- GT-SEC-002: an attendant's occurred_at is bounded to a generous window around
   -- now, wide enough for a real offline sync delay. Owners are never bounded here,
   -- matching owner_all_sale's unrestricted access to the sale table. Only a real
-  -- live-app call is bounded (session_user = 'gt_app') -- see the file header for
-  -- why demo_seed.sql and any future admin backfill must stay exempt.
-  IF v_role = 'attendant' AND session_user = 'gt_app' AND (
+  -- live-app call is bounded (app.live_call, set by asStaff() in server.js) --
+  -- see the file header for why demo_seed.sql and any future admin backfill
+  -- must stay exempt, and why this isn't session_user or current_user/role.
+  IF v_role = 'attendant' AND current_setting('app.live_call', true) = 'true' AND (
        p_occurred_at < now() - interval '72 hours' OR
        p_occurred_at > now() + interval '15 minutes'
      ) THEN
