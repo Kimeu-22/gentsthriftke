@@ -315,6 +315,39 @@ check('a wrong PIN for a deactivated account reveals nothing extra',
   deactWrongPin.status === 401 && deactWrongPin.json?.error === 'Wrong phone or PIN',
   `got ${deactWrongPin.status} ${deactWrongPin.text.slice(0, 120)}`);
 
+/* ---------------------------------------------------------- 6c. attendant write-offs need owner approval */
+const woProduct = await call('POST', '/products', { token: sbOwner, body: { name: `UAT Writeoff Item ${Date.now()}`, sell_price: 300, opening_qty: 10, unit_cost: 100 } });
+const woPid = woProduct.json?.id;
+const onHandBefore = (await call('GET', '/catalogue', { token: sbOwner })).json.products.find(p => p.product_id === woPid)?.on_hand;
+const woReq = await sync(sbAtt, [{ type: 'write_off', client_uuid: randomUUID(), product_id: woPid, qty: 2, note: 'Water damage' }]);
+const woResult = woReq.json?.results?.[0];
+check('attendant write-off is accepted as pending, not applied', woResult?.ok === true && woResult?.pending === true && !!woResult?.request_id, JSON.stringify(woResult));
+const onHandPending = (await call('GET', '/catalogue', { token: sbOwner })).json.products.find(p => p.product_id === woPid)?.on_hand;
+check('stock is unchanged while the request is pending', onHandPending === onHandBefore, `${onHandBefore} -> ${onHandPending}`);
+check('attendant cannot see the pending list (403)', (await call('GET', '/writeoffs/pending', { token: sbAtt })).status === 403);
+const pending = (await call('GET', '/writeoffs/pending', { token: sbOwner })).json?.requests || [];
+const pendingRow = pending.find(r => r.id === woResult.request_id);
+check('owner sees the pending write-off with its details', pendingRow?.qty === 2 && pendingRow?.note === 'Water damage', JSON.stringify(pendingRow));
+check('attendant cannot decide a write-off (403)', (await call('POST', `/writeoffs/${woResult.request_id}/decide`, { token: sbAtt, body: { approve: true } })).status === 403);
+check('rejecting without a reason is refused (400)', (await call('POST', `/writeoffs/${woResult.request_id}/decide`, { token: sbOwner, body: { approve: false } })).status === 400);
+check('owner approves the write-off', (await call('POST', `/writeoffs/${woResult.request_id}/decide`, { token: sbOwner, body: { approve: true } })).status === 200);
+const onHandApproved = (await call('GET', '/catalogue', { token: sbOwner })).json.products.find(p => p.product_id === woPid)?.on_hand;
+check('stock drops by exactly the approved quantity', Number(onHandApproved) === Number(onHandBefore) - 2, `${onHandBefore} -> ${onHandApproved}`);
+check('deciding the same request twice is a conflict (409)', (await call('POST', `/writeoffs/${woResult.request_id}/decide`, { token: sbOwner, body: { approve: true } })).status === 409);
+const woReplay = await sync(sbAtt, [{ type: 'write_off', client_uuid: woResult.client_uuid, product_id: woPid, qty: 2, note: 'Water damage' }]);
+check('replaying the same write-off client_uuid does not create a second request', woReplay.json?.results?.[0]?.request_id === woResult.request_id);
+
+const woReject = await sync(sbAtt, [{ type: 'write_off', client_uuid: randomUUID(), product_id: woPid, qty: 1 }]);
+const rejectId = woReject.json?.results?.[0]?.request_id;
+check('owner refuses a write-off with a reason', (await call('POST', `/writeoffs/${rejectId}/decide`, { token: sbOwner, body: { approve: false, note: 'Looked fine to me' } })).status === 200);
+const onHandRejected = (await call('GET', '/catalogue', { token: sbOwner })).json.products.find(p => p.product_id === woPid)?.on_hand;
+check('a refused write-off never touches stock', onHandRejected === onHandApproved, `${onHandApproved} -> ${onHandRejected}`);
+const pendingAfter = (await call('GET', '/writeoffs/pending', { token: sbOwner })).json?.requests || [];
+check('decided requests leave the pending list', !pendingAfter.some(r => r.id === rejectId || r.id === woResult.request_id));
+// The owner's own write-off is untouched by this feature -- still immediate, no approval loop.
+const ownerWO = await sync(sbOwner, [{ type: 'write_off', client_uuid: randomUUID(), product_id: woPid, qty: 1, note: 'Owner spot-check' }]);
+check('owner write-offs stay immediate, no approval needed', ownerWO.json?.results?.[0]?.ok === true && !ownerWO.json.results[0].pending, JSON.stringify(ownerWO.json?.results?.[0]));
+
 /* -------------------------------------------------------------- 7. validation */
 section('7. Bad input gets a plain answer, not a crash');
 for (const [label, method, path, body, want, token] of [

@@ -983,6 +983,35 @@ if ($deactNew.StatusCode -eq 200) {
 }
 
 Write-Host ''
+Write-Host '=== attendant write-offs are flagged for owner approval (GT-UAT-004) ==='
+$onHandBefore = ((Invoke-Json -Method GET -Uri "$Api/catalogue" -Token $ownerToken).Data.products | Where-Object { $_.product_id -eq $socks }).on_hand
+$woReq = Invoke-Json -Method POST -Uri "$Api/sync" -Token $attToken -Body @{ operations = @(@{ type = 'write_off'; client_uuid = [guid]::NewGuid().ToString(); product_id = $socks; qty = 1; note = 'Torn' }) }
+$woReqResult = $woReq.Data.results[0]
+if ($woReq.StatusCode -eq 200 -and $woReqResult.ok -eq $true -and $woReqResult.pending -eq $true -and $woReqResult.request_id) { Write-Host 'PASS  attendant write-off is accepted as pending'; $script:pass++ } else { Write-Host "FAIL  attendant write-off not queued as pending: $($woReqResult | ConvertTo-Json -Compress)"; $script:fail++ }
+$onHandAfterRequest = ((Invoke-Json -Method GET -Uri "$Api/catalogue" -Token $ownerToken).Data.products | Where-Object { $_.product_id -eq $socks }).on_hand
+if ($onHandAfterRequest -eq $onHandBefore) { Write-Host "PASS  stock unchanged while the request is pending ($onHandBefore)"; $script:pass++ } else { Write-Host "FAIL  stock moved before approval: $onHandBefore -> $onHandAfterRequest"; $script:fail++ }
+Add-Check -Label 'attendant cannot see the pending list (403)' -Expected 403 -Actual (Invoke-Json -Method GET -Uri "$Api/writeoffs/pending" -Token $attToken).StatusCode
+$pending = (Invoke-Json -Method GET -Uri "$Api/writeoffs/pending" -Token $ownerToken).Data.requests
+$found = $pending | Where-Object { $_.id -eq $woReqResult.request_id }
+if ($found -and $found.qty -eq 1 -and $found.note -eq 'Torn') { Write-Host 'PASS  owner sees the pending write-off with its details'; $script:pass++ } else { Write-Host "FAIL  owner's pending list missing or wrong: $($pending | ConvertTo-Json -Compress)"; $script:fail++ }
+Add-Check -Label 'attendant cannot decide a write-off (403)' -Expected 403 -Actual (Invoke-Json -Method POST -Uri "$Api/writeoffs/$($woReqResult.request_id)/decide" -Token $attToken -Body @{ approve = $true }).StatusCode
+Add-Check -Label 'rejecting without a reason is refused (400)' -Expected 400 -Actual (Invoke-Json -Method POST -Uri "$Api/writeoffs/$($woReqResult.request_id)/decide" -Token $ownerToken -Body @{ approve = $false }).StatusCode
+Add-Check -Label 'owner approves the write-off' -Expected 200 -Actual (Invoke-Json -Method POST -Uri "$Api/writeoffs/$($woReqResult.request_id)/decide" -Token $ownerToken -Body @{ approve = $true }).StatusCode
+$onHandAfterApprove = ((Invoke-Json -Method GET -Uri "$Api/catalogue" -Token $ownerToken).Data.products | Where-Object { $_.product_id -eq $socks }).on_hand
+if ($onHandAfterApprove -eq ($onHandBefore - 1)) { Write-Host "PASS  stock drops by exactly the approved quantity ($onHandBefore -> $onHandAfterApprove)"; $script:pass++ } else { Write-Host "FAIL  stock did not drop correctly: $onHandBefore -> $onHandAfterApprove"; $script:fail++ }
+Add-Check -Label 'deciding the same request twice is a conflict (409)' -Expected 409 -Actual (Invoke-Json -Method POST -Uri "$Api/writeoffs/$($woReqResult.request_id)/decide" -Token $ownerToken -Body @{ approve = $true }).StatusCode
+$replay = Invoke-Json -Method POST -Uri "$Api/sync" -Token $attToken -Body @{ operations = @(@{ type = 'write_off'; client_uuid = $woReq.Data.results[0].client_uuid; product_id = $socks; qty = 1; note = 'Torn' }) }
+if ($replay.Data.results[0].request_id -eq $woReqResult.request_id) { Write-Host 'PASS  replaying the same write-off client_uuid does not create a second request'; $script:pass++ } else { Write-Host "FAIL  replay created a different request: $($replay.Data.results[0] | ConvertTo-Json -Compress)"; $script:fail++ }
+
+$woReject = Invoke-Json -Method POST -Uri "$Api/sync" -Token $attToken -Body @{ operations = @(@{ type = 'write_off'; client_uuid = [guid]::NewGuid().ToString(); product_id = $socks; qty = 1 }) }
+$rejectId = $woReject.Data.results[0].request_id
+Add-Check -Label 'owner refuses a write-off with a reason' -Expected 200 -Actual (Invoke-Json -Method POST -Uri "$Api/writeoffs/$rejectId/decide" -Token $ownerToken -Body @{ approve = $false; note = 'Looked fine to me' }).StatusCode
+$onHandAfterReject = ((Invoke-Json -Method GET -Uri "$Api/catalogue" -Token $ownerToken).Data.products | Where-Object { $_.product_id -eq $socks }).on_hand
+if ($onHandAfterReject -eq $onHandAfterApprove) { Write-Host "PASS  a refused write-off never touches stock ($onHandAfterReject)"; $script:pass++ } else { Write-Host "FAIL  stock moved on a refused write-off: $onHandAfterApprove -> $onHandAfterReject"; $script:fail++ }
+$pendingAfter = (Invoke-Json -Method GET -Uri "$Api/writeoffs/pending" -Token $ownerToken).Data.requests
+if (-not ($pendingAfter | Where-Object { $_.id -eq $rejectId -or $_.id -eq $woReqResult.request_id })) { Write-Host 'PASS  decided requests leave the pending list'; $script:pass++ } else { Write-Host "FAIL  a decided request is still pending: $($pendingAfter | ConvertTo-Json -Compress)"; $script:fail++ }
+
+Write-Host ''
 Write-Host '==================================================='
 Write-Host "  $script:pass passed, $script:fail failed"
 Write-Host '==================================================='

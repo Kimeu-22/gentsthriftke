@@ -477,12 +477,22 @@ app.post('/sync', { preHandler: [app.auth] }, async (req, reply) => {
             return { movement_id: rows[0].id };
           }
           case 'write_off': {
+            // Owner: immediate, same as before. Attendant: queued for owner approval
+            // (GT-UAT-004) -- stock does not move until it's decided; enforced by
+            // the database (the attendant role can no longer INSERT reason='write_off'
+            // directly), not by this branch.
+            if (req.staff.role === 'owner') {
+              const { rows } = await c.query(
+                `INSERT INTO stock_movement (client_uuid, product_id, qty_delta, reason, staff_id, note)
+                 VALUES ($1,$2,$3,'write_off',$4,$5)
+                 ON CONFLICT (client_uuid) DO NOTHING RETURNING id`,
+                [op.client_uuid, op.product_id, -Math.abs(op.qty), req.staff.id, op.note || null]);
+              return { movement_id: rows[0]?.id ?? null };
+            }
             const { rows } = await c.query(
-              `INSERT INTO stock_movement (client_uuid, product_id, qty_delta, reason, staff_id, note)
-               VALUES ($1,$2,$3,'write_off',$4,$5)
-               ON CONFLICT (client_uuid) DO NOTHING RETURNING id`,
-              [op.client_uuid, op.product_id, -Math.abs(op.qty), req.staff.id, op.note || null]);
-            return { movement_id: rows[0]?.id ?? null };
+              `SELECT sp_request_writeoff($1,$2,$3,$4,$5) AS id`,
+              [op.client_uuid, req.staff.id, op.product_id, Math.abs(op.qty), op.note || null]);
+            return { request_id: rows[0].id, pending: true };
           }
           case 'cash_out': {          // cash leaving the till: bank drop, supplier, bill, other
             const { rows } = await c.query(
@@ -889,6 +899,29 @@ app.patch('/products/:id/price', { preHandler: [app.auth, app.ownerOnly] }, with
       [req.params.id, price]);
     if (!rows.length) return reply.code(404).send({ error: 'No such product' });
     return rows[0];
+  });
+}));
+
+// Attendant write-offs land here for the owner to approve or refuse (GT-UAT-004).
+// Nothing else can see this list -- it's owner-only, same as cost prices.
+app.get('/writeoffs/pending', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  return await asStaff(req.staff, async c => ({
+    requests: (await c.query(
+      `SELECT r.id, r.qty, r.note, r.requested_at, p.name AS product_name, s.name AS staff_name
+         FROM writeoff_request r
+         JOIN product p ON p.id = r.product_id
+         JOIN staff s ON s.id = r.requested_by
+        WHERE r.status = 'pending'
+        ORDER BY r.requested_at`)).rows,
+  }));
+}));
+
+app.post('/writeoffs/:id/decide', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  if (typeof req.body?.approve !== 'boolean') return reply.code(400).send({ error: 'Say approve: true or false' });
+  const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : null;
+  return await asStaff(req.staff, async c => {
+    await c.query(`SELECT sp_decide_writeoff($1,$2,$3,$4)`, [req.params.id, req.staff.id, req.body.approve, note || null]);
+    return { decided: true };
   });
 }));
 
