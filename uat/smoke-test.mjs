@@ -145,7 +145,7 @@ const sbCat = await call('GET', '/catalogue', { token: sbOwner });
 const sbNames = (sbCat.json?.products || []).map(p => p.name);
 check('sandbox sees only its own products', sbNames.length > 0 && sbNames.every(n => n.startsWith('Practice')), sbNames.join(', '));
 check('demo shop sees none of the sandbox products', !products.some(p => p.name.startsWith('Practice')));
-const demoProduct = products.find(p => Number(p.on_hand) >= 3) || products[0];
+const demoProduct = products.find(p => Number(p.on_hand) >= 6) || products[0];
 const cross = await call('PATCH', `/products/${demoProduct.product_id}/price`, { token: sbOwner, body: { sell_price: 1 } });
 check('sandbox owner cannot re-price a demo-shop product (404)', cross.status === 404, `got ${cross.status}`);
 const manage = await call('GET', '/products', { token: owner });
@@ -199,6 +199,26 @@ const tamperedId = tampered.json?.results?.[0]?.sale_id;
 check('a sale with a tampered low unit_price still succeeds', !!tamperedId, JSON.stringify(tampered.json?.results?.[0]));
 const tamperedRow = (await call('GET', '/day/sales', { token: owner })).json?.rows?.find(r => r.sale_id === tamperedId);
 check('but it is recorded at the real catalogue price, not the tampered one', Number(tamperedRow?.total) === price, `recorded ${tamperedRow?.total}, catalogue ${price}`);
+
+// GT-SEC-002: an attendant's occurred_at is bounded to -72h/+15min of now
+// (sale_date_bound.sql). An owner is never bounded (unchanged).
+const attBackdated = await sync(att, [{ type: 'sale', client_uuid: randomUUID(),
+  lines: [{ product_id: demoProduct.product_id, qty: 1, unit_price: price }], payments: [],
+  occurred_at: new Date(Date.now() - 90 * 86400000).toISOString() }]);
+check('an attendant backdating a sale 90 days is refused', attBackdated.json?.results?.[0]?.ok === false, JSON.stringify(attBackdated.json?.results?.[0]));
+const attForwardDated = await sync(att, [{ type: 'sale', client_uuid: randomUUID(),
+  lines: [{ product_id: demoProduct.product_id, qty: 1, unit_price: price }], payments: [],
+  occurred_at: new Date(Date.now() + 7 * 86400000).toISOString() }]);
+check('an attendant forward-dating a sale 7 days is refused', attForwardDated.json?.results?.[0]?.ok === false, JSON.stringify(attForwardDated.json?.results?.[0]));
+const attWithinWindow = await sync(att, [{ type: 'sale', client_uuid: randomUUID(),
+  lines: [{ product_id: demoProduct.product_id, qty: 1, unit_price: price }], payments: [],
+  occurred_at: new Date(Date.now() - 60 * 60000).toISOString() }]);
+check('an attendant recording a sale from an hour ago still succeeds', attWithinWindow.json?.results?.[0]?.ok === true, JSON.stringify(attWithinWindow.json?.results?.[0]));
+const ownerBackdated = await sync(owner, [{ type: 'sale', client_uuid: randomUUID(),
+  lines: [{ product_id: demoProduct.product_id, qty: 1, unit_price: price }], payments: [],
+  occurred_at: new Date(Date.now() - 90 * 86400000).toISOString() }]);
+check('an owner backdating a sale 90 days still succeeds (owners are never date-bounded)', ownerBackdated.json?.results?.[0]?.ok === true, JSON.stringify(ownerBackdated.json?.results?.[0]));
+
 const mixed = await sync(att, [{ type: 'bogus', client_uuid: randomUUID() }, { type: 'day_count', client_uuid: randomUUID(), counted_cash: 1 }]);
 check('one bad operation does not block the rest of the batch', mixed.json?.results?.length === 2 && mixed.json.results[0].ok === false);
 

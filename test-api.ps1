@@ -334,6 +334,34 @@ else {
 }
 
 Write-Host ''
+Write-Host '=== GT-SEC-002: an attendant''s occurred_at is bounded, an owner''s is not ==='
+function Test-SaleDate {
+    param([string]$Label, [string]$Token, [string]$OccurredAt, [bool]$ExpectOk)
+    $body = @{
+        operations = @(
+            @{
+                type = 'sale'
+                client_uuid = [guid]::NewGuid().ToString()
+                lines = @( @{ product_id = $socks; qty = 1; unit_price = 100 } )
+                payments = @()
+                occurred_at = $OccurredAt
+            }
+        )
+    } | ConvertTo-Json -Depth 20
+    $result = Invoke-Api -Method POST -Uri "$Api/sync" -Headers @{ Authorization = "Bearer $Token" } -Body $body
+    $ok = $result.StatusCode -eq 200 -and ($result.Body | ConvertFrom-Json).results[0].ok -eq $ExpectOk
+    if ($ok) { Write-Host "PASS  $Label"; $script:pass++ }
+    else { Write-Host "FAIL  $Label`: $($result.Body)"; $script:fail++ }
+}
+$ninetyDaysAgo = (Get-Date).ToUniversalTime().AddDays(-90).ToString('o')
+$sevenDaysAhead = (Get-Date).ToUniversalTime().AddDays(7).ToString('o')
+$oneHourAgo = (Get-Date).ToUniversalTime().AddHours(-1).ToString('o')
+Test-SaleDate -Label 'an attendant backdating a sale 90 days is refused' -Token $attToken -OccurredAt $ninetyDaysAgo -ExpectOk $false
+Test-SaleDate -Label 'an attendant forward-dating a sale 7 days is refused' -Token $attToken -OccurredAt $sevenDaysAhead -ExpectOk $false
+Test-SaleDate -Label 'an attendant recording a sale from an hour ago still succeeds' -Token $attToken -OccurredAt $oneHourAgo -ExpectOk $true
+Test-SaleDate -Label 'an owner backdating a sale 90 days still succeeds (owners are never date-bounded)' -Token $ownerToken -OccurredAt $ninetyDaysAgo -ExpectOk $true
+
+Write-Host ''
 Write-Host '=== overselling from a stale offline phone ==='
 $u2 = [guid]::NewGuid().ToString()
 $over = @{
