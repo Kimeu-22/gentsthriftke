@@ -299,6 +299,41 @@ else {
 }
 
 Write-Host ''
+Write-Host '=== GT-SEC-001: a tampered unit_price is ignored, not trusted ==='
+$tamperedUuid = [guid]::NewGuid().ToString()
+$tamperedBody = @{
+    operations = @(
+        @{
+            type = 'sale'
+            client_uuid = $tamperedUuid
+            lines = @(
+                @{ product_id = $socks; qty = 1; unit_price = 1 }
+            )
+            payments = @()
+        }
+    )
+} | ConvertTo-Json -Depth 20
+$tamperedResult = Invoke-Api -Method POST -Uri "$Api/sync" -Headers @{ Authorization = "Bearer $attToken" } -Body $tamperedBody
+if ($tamperedResult.StatusCode -eq 200 -and ($tamperedResult.Body | ConvertFrom-Json).results[0].ok -eq $true) {
+    Write-Host 'PASS  a sale with a tampered low unit_price still succeeds'
+    $script:pass++
+}
+else {
+    Write-Host "FAIL  tampered-price sale unexpectedly rejected: $($tamperedResult.Body)"
+    $script:fail++
+}
+$tamperedSales = Invoke-Api -Method GET -Uri "$Api/day/sales" -Headers @{ Authorization = "Bearer $ownerToken" }
+$tamperedRow = ($tamperedSales.Body | ConvertFrom-Json).rows | Where-Object { $_.sale_id -eq (($tamperedResult.Body | ConvertFrom-Json).results[0].sale_id) } | Select-Object -First 1
+if ($tamperedSales.StatusCode -eq 200 -and $tamperedRow -and [double]$tamperedRow.total -eq 100) {
+    Write-Host 'PASS  but it is recorded at the real catalogue price (100), not the tampered 1'
+    $script:pass++
+}
+else {
+    Write-Host "FAIL  tampered sale recorded at the wrong price: $($tamperedRow | ConvertTo-Json -Compress)"
+    $script:fail++
+}
+
+Write-Host ''
 Write-Host '=== overselling from a stale offline phone ==='
 $u2 = [guid]::NewGuid().ToString()
 $over = @{

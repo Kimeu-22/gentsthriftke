@@ -189,6 +189,16 @@ check('stock went down by exactly one', Number(after.on_hand) === Number(demoPro
 const over = await sync(att, [{ type: 'sale', client_uuid: randomUUID(),
   lines: [{ product_id: demoProduct.product_id, qty: 99999, unit_price: price }], payments: [] }]);
 check('overselling is refused with a reason', over.json?.results?.[0]?.ok === false && /left in stock/i.test(over.json.results[0].error || ''));
+
+// GT-SEC-001: a tampered unit_price no longer changes what's recorded -- the server
+// always uses the catalogue price (sale_price_check.sql), never the client's value.
+const tamperedUuid = randomUUID();
+const tampered = await sync(att, [{ type: 'sale', client_uuid: tamperedUuid,
+  lines: [{ product_id: demoProduct.product_id, qty: 1, unit_price: 1 }], payments: [] }]);
+const tamperedId = tampered.json?.results?.[0]?.sale_id;
+check('a sale with a tampered low unit_price still succeeds', !!tamperedId, JSON.stringify(tampered.json?.results?.[0]));
+const tamperedRow = (await call('GET', '/day/sales', { token: owner })).json?.rows?.find(r => r.sale_id === tamperedId);
+check('but it is recorded at the real catalogue price, not the tampered one', Number(tamperedRow?.total) === price, `recorded ${tamperedRow?.total}, catalogue ${price}`);
 const mixed = await sync(att, [{ type: 'bogus', client_uuid: randomUUID() }, { type: 'day_count', client_uuid: randomUUID(), counted_cash: 1 }]);
 check('one bad operation does not block the rest of the batch', mixed.json?.results?.length === 2 && mixed.json.results[0].ok === false);
 
