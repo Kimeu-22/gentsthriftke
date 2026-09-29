@@ -1002,8 +1002,18 @@ process.on('SIGTERM', close);
 process.on('SIGINT', close);
 
 /* Production starts exactly as before. UAT first proves it is not connected to the
- * live database (lib/environment.js) and exits before listening if anything is off. */
+ * live database (lib/environment.js) and exits before listening if anything is off.
+ *
+ * GT-SEC-005: the /debug/reset-owner route (below) is deliberately available outside
+ * UAT too, for local development convenience -- but it must never run on a live
+ * Render service. RENDER is injected automatically by Render on every service it
+ * hosts and is never set on a laptop, so this closes the live-exposure risk without
+ * touching local dev, which stays exactly as it works today. */
 function whenSafe(start) {
+  if (process.env.RENDER && !ENV.isUat && process.env.DEBUG_SECRET) {
+    console.error('DEBUG_SECRET must never be set on a live Render service.');
+    process.exit(1);
+  }
   if (!ENV.isUat) return start();
   assertSafeToStart(ENV, pool).then(
     r => { app.log.warn({ uat: r }, `${ENV.label}: safety checks passed, this is NOT the live shop`); start(); },
