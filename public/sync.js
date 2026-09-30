@@ -102,7 +102,9 @@ export class SyncClient {
   // that was simply refused), so each decides that for itself.
   async _rawRequest(path, options = {}) {
     const headers = new Headers(options.headers || {});
-    headers.set('content-type', 'application/json');
+    // Only claim JSON when there is a body: a body-less POST (mark a bill paid) that says
+    // application/json used to be refused by the server as a 400 "Bad Request".
+    if (options.body != null) headers.set('content-type', 'application/json');
     if (this.session?.token) headers.set('authorization', `Bearer ${this.session.token}`);
 
     let response;

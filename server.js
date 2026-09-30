@@ -78,6 +78,15 @@ const app = Fastify({
   trustProxy: trustProxySetting(process.env.TRUST_PROXY),
 });
 
+/* A POST with no body (e.g. "Mark paid") that still says content-type: application/json
+ * is refused by Fastify's stock parser with 400 "Bad Request", which stopped owners paying
+ * bills. Treat an empty body as "no body" and leave every other case to Fastify's own JSON
+ * parser, so malformed JSON is still a 400 and prototype-poisoning protection is kept.
+ * Every route reads req.body defensively, so an undefined body is safe. */
+const stockJsonParser = app.getDefaultJsonParser('error', 'error');
+app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) =>
+  body === '' ? done(null, undefined) : stockJsonParser(req, body, done));
+
 /* An idle pooled connection that the database closes (Neon restarts, maintenance, a
  * UAT rebuild) emits 'error' on the pool. With no listener, Node treats that as an
  * uncaught exception and the whole API process dies. The pool has already discarded
