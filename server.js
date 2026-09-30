@@ -82,7 +82,9 @@ const app = Fastify({
  * is refused by Fastify's stock parser with 400 "Bad Request", which stopped owners paying
  * bills. Treat an empty body as "no body" and leave every other case to Fastify's own JSON
  * parser, so malformed JSON is still a 400 and prototype-poisoning protection is kept.
- * Every route reads req.body defensively, so an undefined body is safe. */
+ * Every route reads req.body defensively (req.body?.x or req.body || {}), so an undefined
+ * body is safe. A new handler MUST do the same: a bare req.body.x would now be a 500 on an
+ * empty body instead of a 400. */
 const stockJsonParser = app.getDefaultJsonParser('error', 'error');
 app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) =>
   body === '' ? done(null, undefined) : stockJsonParser(req, body, done));

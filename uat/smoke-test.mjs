@@ -238,23 +238,32 @@ check('dashboard shows debtors from the demo data', (dash.json?.debtors || []).l
 check('dashboard shows unpaid bills', (dash.json?.unpaid_bills || []).length >= 1);
 // Paying a bill: the phone app POSTs with content-type JSON and NO body. That used to be a
 // 400 "Bad Request", so no bill could be paid. Overdue or not makes no difference.
+// Runs in the sandbox shop so the demo shop's P&L (used for sales demos) never drifts.
 const isoDay = offsetDays => new Date(Date.now() + offsetDays * 864e5).toISOString().slice(0, 10);
 const tag = Date.now().toString(36);
 const JSON_NO_BODY = { 'content-type': 'application/json' };
-const overdueBill = await call('POST', '/bills', { token: owner, body: { name: `Smoke overdue ${tag}`, amount: 100, due_date: isoDay(-60) } });
-const futureBill = await call('POST', '/bills', { token: owner, body: { name: `Smoke upcoming ${tag}`, amount: 100, due_date: isoDay(30) } });
-check('owner adds an overdue bill and an upcoming bill', overdueBill.status === 200 && futureBill.status === 200, `${overdueBill.status} ${futureBill.status}`);
-const attPay = await call('POST', `/bills/${overdueBill.json?.id}/paid`, { token: att, headers: JSON_NO_BODY });
-check('an attendant cannot mark a bill paid (403)', attPay.status === 403, `got ${attPay.status}`);
-const payOverdue = await call('POST', `/bills/${overdueBill.json?.id}/paid`, { token: owner, headers: JSON_NO_BODY });
-check('owner pays an OVERDUE bill (body-less JSON POST, as the app sends it)', payOverdue.status === 200 && payOverdue.json?.id === overdueBill.json?.id, `got ${payOverdue.status} ${payOverdue.text.slice(0, 100)}`);
-const payFuture = await call('POST', `/bills/${futureBill.json?.id}/paid`, { token: owner, headers: JSON_NO_BODY });
-check('owner pays an upcoming bill early (body-less JSON POST)', payFuture.status === 200, `got ${payFuture.status} ${payFuture.text.slice(0, 100)}`);
-check('paying the same bill twice is refused (409)', (await call('POST', `/bills/${overdueBill.json?.id}/paid`, { token: owner, headers: JSON_NO_BODY })).status === 409);
-const unpaidNow = (await call('GET', '/dashboard', { token: owner })).json?.unpaid_bills || [];
-check('paid bills leave the unpaid list', !unpaidNow.some(b => b.id === overdueBill.json?.id || b.id === futureBill.json?.id));
-const badJson = await fetch(API + '/bills', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${owner}` }, body: '{not json' });
-check('malformed JSON is still refused (400)', badJson.status === 400, `got ${badJson.status}`);
+const overdueBill = await call('POST', '/bills', { token: sbOwner, body: { name: `Smoke overdue ${tag}`, amount: 100, due_date: isoDay(-60) } });
+const futureBill = await call('POST', '/bills', { token: sbOwner, body: { name: `Smoke upcoming ${tag}`, amount: 100, due_date: isoDay(30) } });
+const overdueId = overdueBill.json?.id, futureId = futureBill.json?.id;
+const billsReady = overdueBill.status === 200 && futureBill.status === 200 && !!overdueId && !!futureId;
+check('owner adds an overdue bill and an upcoming bill', billsReady, `${overdueBill.status} ${futureBill.status}`);
+if (billsReady) {
+  const listedBefore = (await call('GET', '/dashboard', { token: sbOwner })).json?.unpaid_bills || [];
+  check('both new bills show as unpaid before paying', [overdueId, futureId].every(id => listedBefore.some(b => b.id === id)));
+  const attPay = await call('POST', `/bills/${overdueId}/paid`, { token: sbAtt, headers: JSON_NO_BODY });
+  check('an attendant cannot mark a bill paid (403)', attPay.status === 403, `got ${attPay.status}`);
+  const payOverdue = await call('POST', `/bills/${overdueId}/paid`, { token: sbOwner, headers: JSON_NO_BODY });
+  check('owner pays an OVERDUE bill (body-less JSON POST, as the app sends it)', payOverdue.status === 200 && payOverdue.json?.id === overdueId, `got ${payOverdue.status} ${payOverdue.text.slice(0, 100)}`);
+  const payFuture = await call('POST', `/bills/${futureId}/paid`, { token: sbOwner, headers: JSON_NO_BODY });
+  check('owner pays an upcoming bill early (body-less JSON POST)', payFuture.status === 200 && payFuture.json?.id === futureId, `got ${payFuture.status} ${payFuture.text.slice(0, 100)}`);
+  check('paying the same bill twice is refused (409)', (await call('POST', `/bills/${overdueId}/paid`, { token: sbOwner, headers: JSON_NO_BODY })).status === 409);
+  const unpaidNow = (await call('GET', '/dashboard', { token: sbOwner })).json?.unpaid_bills || [];
+  check('paid bills leave the unpaid list', payOverdue.status === 200 && payFuture.status === 200 && !unpaidNow.some(b => b.id === overdueId || b.id === futureId));
+  const badJson = await fetch(API + '/bills', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${sbOwner}` }, body: '{not json' });
+  check('malformed JSON is still refused (400)', badJson.status === 400, `got ${badJson.status}`);
+} else {
+  check('bill payment checks could not run: creating the test bills failed', false, `overdue ${overdueBill.status} ${overdueBill.text.slice(0, 80)}; upcoming ${futureBill.status}`);
+}
 check('owner sees the shift report with closed shifts', ((await call('GET', '/shifts', { token: owner })).json?.shifts || []).length >= 10);
 for (const g of ['day', 'week', 'month']) {
   const r = await call('GET', `/reports?granularity=${g}`, { token: owner });

@@ -102,8 +102,9 @@ export class SyncClient {
   // that was simply refused), so each decides that for itself.
   async _rawRequest(path, options = {}) {
     const headers = new Headers(options.headers || {});
-    // Only claim JSON when there is a body: a body-less POST (mark a bill paid) that says
-    // application/json used to be refused by the server as a 400 "Bad Request".
+    // Only claim JSON when there is a body. This is tidiness, not the fix: the server now
+    // accepts an empty JSON body (see the content-type parser in server.js), and that is what
+    // protects phones still running a cached copy of this file. Keep the server parser.
     if (options.body != null) headers.set('content-type', 'application/json');
     if (this.session?.token) headers.set('authorization', `Bearer ${this.session.token}`);
 
