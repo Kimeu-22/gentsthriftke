@@ -431,6 +431,7 @@
     .fold-title { display: block; }
     .fold-glance { display: block; margin-top: 4px; font-family: var(--font-sans); font-size: 13px; font-weight: 400; letter-spacing: 0; line-height: 1.4; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
     .fold-glance b { color: var(--ink); font-weight: 750; }
+    .fold-glance .overdue { color: var(--neg); font-weight: 700; }
     .fold-chev { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--r-pill); background: var(--paper-2); color: var(--ink-soft); transition: transform .25s ease; }
     .fold-chev svg { width: 18px; height: 18px; }
     .fold-open > .fold-h .fold-chev { transform: rotate(180deg); }
@@ -712,7 +713,7 @@
   </div>
 
   <script type="module">
-    import { SyncClient, makeUuid, AuthExpiredError } from '/sync.js';
+    import { SyncClient, makeUuid, AuthExpiredError, billsDueSoon } from '/sync.js';
 
     const $ = (selector) => document.querySelector(selector);
     const money = (value) => `KES ${Number(value || 0).toLocaleString('en-KE', { maximumFractionDigits: 2 })}`;
@@ -753,6 +754,9 @@
      * phone only (localStorage is optional, so failures are ignored). The body stays in the page
      * when folded (so forms still work from code) but is inert: not tabbable, not read out. */
     const FOLD_DEFAULT_OPEN = {};   // every tile starts folded; list an id here (id: true) to start one open
+    // Tiles that start folded every time their screen is opened: never saved, and dropped on tab
+    // switch. They still stay open across the re-render that follows an action (e.g. paying a bill).
+    const FOLD_CLOSED_ON_LOAD = { money: ['bills'] };
     let foldState = (() => { try { return JSON.parse(localStorage.getItem('gt-folds') || '{}') || {}; } catch (error) { return {}; } })();
     const foldOpen = (id) => (id in foldState ? !!foldState[id] : !!FOLD_DEFAULT_OPEN[id]);
     const FOLD_CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
@@ -775,7 +779,8 @@
       if (!tile) return;
       const open = !tile.classList.contains('fold-open');
       foldState[tile.dataset.fold] = open;
-      try { localStorage.setItem('gt-folds', JSON.stringify(foldState)); } catch (error) {}
+      const saved = Object.fromEntries(Object.entries(foldState).filter(([id]) => !Object.values(FOLD_CLOSED_ON_LOAD).flat().includes(id)));
+      try { localStorage.setItem('gt-folds', JSON.stringify(saved)); } catch (error) {}
       tile.classList.toggle('fold-open', open);
       head.setAttribute('aria-expanded', String(open));
       tile.querySelector(':scope > .fold-collapse').toggleAttribute('inert', !open);
@@ -995,6 +1000,7 @@
       document.querySelectorAll('[data-tab]').forEach(button => {
         button.onclick = () => {
           currentTab = button.dataset.tab;
+          (FOLD_CLOSED_ON_LOAD[currentTab] || []).forEach(id => { delete foldState[id]; });
           basketOpen = false;
           document.body.classList.remove('basket-open');
           window.scrollTo({ top: 0 });
@@ -1434,7 +1440,7 @@
         const latest = dashboard.months?.[0] || {};
         const totalOwed = (dashboard.debtors || []).reduce((sum, row) => sum + Number(row.balance), 0);
         const netSavings = Number(latest.net_after_bills || 0);
-        const today = new Date().toISOString().slice(0, 10);
+        const today = localToday();
         $('#view').innerHTML = `${dayShell}<section class="card">
           <div class="eyebrow">Owner only</div><h2>Money</h2>
           <div class="stat-grid cols-3">
@@ -1469,8 +1475,9 @@
                 <button class="btn secondary" data-waive="${row.sale_id}" data-balance="${row.balance}">Clear as discount</button>
               </div>
             </div>`).join('')}</div>` : '<div class="empty">No outstanding debts.</div>' })}
-
-          <h3 class="section-gap">Unpaid bills</h3>
+        </section>
+        ${foldTile({ id: 'bills', eyebrow: 'Owner only', title: 'Bills', glance: billsGlance(dashboard.unpaid_bills || [], today), body: `
+          <h3>Unpaid bills</h3>
           ${dashboard.unpaid_bills?.length ? `<div class="rows">${dashboard.unpaid_bills.map(row => `
             <div class="bill-row">
               <div>
@@ -1485,19 +1492,18 @@
             <div class="bill-row">
               <div>
                 <div class="nm">${escapeHtml(t.name)}</div>
-                <div class="due">${t.amount_varies ? 'About ' : ''}${escapeHtml(money(t.amount))} · ${escapeHtml(repeatLabel(t.every_n_months))} · due day ${t.due_day}${t.end_period ? ` · last bill ${escapeHtml(String(t.end_period).slice(0, 7))}` : ''}</div>
+                <div class="due">${t.amount_varies ? 'About ' : ''}${escapeHtml(money(t.amount))} · ${escapeHtml(repeatLabel(t.every_n_months))} · due day ${t.due_day}</div>
               </div>
-              ${t.end_period ? '' : `<div class="row"><button type="button" class="linkbtn" data-tpl-edit="${t.id}">Edit</button><button type="button" class="linkbtn" data-tpl-stop="${t.id}" data-tpl-name="${escapeHtml(t.name)}">Stop</button></div>
+              <div class="row"><button type="button" class="linkbtn" data-tpl-edit="${t.id}">Edit</button><button type="button" class="linkbtn" data-tpl-stop="${t.id}" data-tpl-name="${escapeHtml(t.name)}">Stop</button></div>
               <div class="pay-form tpl-form" data-tpl-form="${t.id}" hidden>
                 <input type="text" aria-label="Bill name" value="${escapeHtml(t.name)}">
                 <input type="text" inputmode="decimal" aria-label="Amount (KES)" value="${escapeHtml(String(t.amount))}">
                 <input type="text" inputmode="numeric" aria-label="Due day of the month" value="${t.due_day}">
                 <label class="check"><input type="checkbox" ${t.amount_varies ? 'checked' : ''}> Amount changes</label>
                 <button class="btn secondary" data-tpl-save="${t.id}">Save</button>
-              </div>`}
+              </div>
             </div>`).join('')}</div>` : '<div class="empty">No recurring bills. Add one below and pick how often it repeats.</div>'}
-        </section>
-        ${foldTile({ id: 'add-bill', eyebrow: 'Owner actions', title: 'Add a bill', glance: 'Rent, WiFi or any bill you need to pay, once or every month', body: `<div class="form-grid">
+          ${foldTile({ id: 'add-bill', inline: true, title: 'Add a bill', glance: 'Rent, WiFi or any bill you need to pay, once or every month', body: `<div class="form-grid">
           <label class="field"><span>Bill name</span><input id="new-bill-name" placeholder="e.g. Rent"></label>
           <label class="field"><span>Amount (KES)</span><input id="new-bill-amount" type="text" inputmode="decimal" placeholder="0"></label>
           <label class="field"><span>Due date</span><input id="new-bill-due" type="date"></label>
@@ -1505,7 +1511,7 @@
             <option value="">Just once</option><option value="1">Every month</option><option value="2">Every 2 months</option>
             <option value="3">Every 3 months</option><option value="6">Every 6 months</option><option value="12">Every year</option></select></label>
           <label class="check"><input id="new-bill-varies" type="checkbox"> Amount changes each time (you enter the real amount when you pay)</label>
-          <button id="add-bill" class="btn">Add bill</button></div>` })}`;
+          <button id="add-bill" class="btn">Add bill</button></div>` })}` })}`;
         $('#view').querySelectorAll('[data-pay]').forEach(button => button.onclick = () => {
           const row = button.closest('[data-pay-form]');
           recordDebtPayment(button.dataset.pay, row.querySelector('select').value, row.querySelector('input').value, Number(button.dataset.balance));
@@ -1977,6 +1983,29 @@
         }
         renderMoney();
       } catch (error) { toast(error.message); }
+    }
+
+    // The phone's own calendar day. toISOString() is UTC, which in Nairobi is still yesterday
+    // until 03:00, so a bill due today would show as not yet due.
+    function localToday() {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    }
+
+    // What the folded Bills tile shows: only what needs planning, i.e. due within 5 days or overdue.
+    function billsGlance(bills, today) {
+      const soon = billsDueSoon(bills, today, 5);
+      if (!soon.length) {
+        if (!bills.length) return 'No unpaid bills';
+        const total = bills.reduce((sum, bill) => sum + Number(bill.amount), 0);
+        return `Nothing due in the next 5 days · <b>${bills.length}</b> unpaid, <b>${escapeHtml(money(total))}</b>`;
+      }
+      const days = n => `${n} day${n === 1 ? '' : 's'}`;
+      const when = n => n < 0 ? `<span class="overdue">overdue ${days(-n)}</span>` : n === 0 ? '<span class="overdue">due today</span>' : `in ${days(n)}`;
+      const lines = soon.slice(0, 3).map(bill =>
+        `${escapeHtml(bill.name)} <b>${bill.amount_estimated ? 'about ' : ''}${escapeHtml(money(bill.amount))}</b> · ${when(bill.daysLeft)}`);
+      if (soon.length > 3) lines.push(`and ${soon.length - 3} more`);
+      return lines.join('<br>');
     }
 
     function repeatLabel(n) {
