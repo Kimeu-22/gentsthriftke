@@ -346,6 +346,16 @@ for (const g of ['day', 'week', 'month']) {
 }
 const yr = await call('GET', '/reports?granularity=year', { token: owner });
 check('year report is behind the day pass', yr.status === 200 && yr.json?.locked === true);
+// Bills by name (28_report_bills_by_name.sql): itemised rows that add up to the bills figure,
+// and none at all in a locked report.
+check('locked year report carries no bill rows', yr.json && !('bills_by_name' in yr.json));
+const lastMonth = await call('GET', `/reports?granularity=month&date=${isoDay(-30)}`, { token: owner });
+const lmRows = lastMonth.json?.bills_by_name || [];
+check('last month\'s report lists bills by name (rent, KPLC, levy)', lmRows.length >= 3, `${lmRows.length} rows`);
+check('the bill rows add up to the report\'s bills figure',
+  Math.abs(lmRows.reduce((sum, b) => sum + Number(b.amount), 0) - Number(lastMonth.json?.profit?.bills_accrued)) < 0.005,
+  `rows ${lmRows.reduce((sum, b) => sum + Number(b.amount), 0)} vs ${lastMonth.json?.profit?.bills_accrued}`);
+check('recurring bills are marked as repeating in the report', lmRows.some(b => b.name === 'Shop Rent' && b.repeats === true));
 check('pay instructions say DEMO ONLY, never a real till', /DEMO ONLY/.test(yr.json?.pay?.instructions || ''), yr.json?.pay?.instructions);
 check('a second pass request while one is pending is refused (409)',
   (await call('POST', '/reports/purchase', { token: owner, body: { mpesa_code: 'DEMO654321' } })).status === 409);

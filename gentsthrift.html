@@ -286,6 +286,7 @@
     .rp-line:last-child { border-bottom: 0; }
     .rp-line .amt { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
     .rp-line .sub { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
+    .rp-line .pill { margin: 0 0 0 6px; vertical-align: middle; }
     .rp-line.total { border-top: 1px solid var(--line); border-bottom: 0; font-weight: 750; }
     .rp-bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--paper-2); overflow: hidden; }
     .rp-bar i { display: block; height: 100%; background: var(--green); border-radius: inherit; }
@@ -2255,6 +2256,10 @@
           ${line('Gross profit (sales minus what the items cost)', escapeHtml(money(p.gross)))}
           ${line('Bills for this period', '− ' + escapeHtml(money(p.bills_accrued)), `<span class="sub">${p.bills_accrued_count} bill${p.bills_accrued_count === 1 ? '' : 's'}; ${escapeHtml(money(p.bills_unpaid_now))} still unpaid</span>`)}
           ${line('<b>Net savings</b>', `<b class="${Number(p.net_savings) < 0 ? 't-neg' : 't-pos'}">${escapeHtml(money(p.net_savings))}</b>`)}
+          ${(r.bills_by_name || []).length ? `<div class="rp-seg-label"><span>Bills by name</span></div>${r.bills_by_name.map(b => line(
+            escapeHtml(b.name) + (b.repeats ? '<span class="pill">repeats</span>' : ''),
+            escapeHtml(money(b.amount)),
+            `<span class="sub">${b.count} bill${Number(b.count) === 1 ? '' : 's'}; ${Number(b.unpaid) ? `${escapeHtml(money(b.unpaid))} still unpaid${b.unpaid_estimated ? ' (estimate)' : ''}` : 'all paid'}</span>`)).join('')}` : ''}
           ${Number(p.bills_paid_in_period) ? `<p class="rp-note">Bills actually paid during these dates: ${escapeHtml(money(p.bills_paid_in_period))}.</p>` : ''}
           ${Number(p.zero_cost_lines) ? `<p class="rp-note warn">${p.zero_cost_lines} sold item${p.zero_cost_lines === 1 ? ' has' : 's have'} no cost recorded (${escapeHtml(money(p.zero_cost_revenue))} of sales), so profit may be higher here than it really was.</p>` : ''}
         </section>

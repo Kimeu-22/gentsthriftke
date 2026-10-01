@@ -15,6 +15,7 @@
     "db:test:operator": "psql \"$DATABASE_URL\" -f 99_test_operator.sql",
     "db:test:discount": "psql \"$DATABASE_URL\" -f 99_test_discount.sql",
     "db:test:recurring": "psql \"$DATABASE_URL\" -f 99_test_recurring_bills.sql",
+    "db:test:report-bills": "psql \"$DATABASE_URL\" -f 99_test_report_bills.sql",
     "start": "node --env-file=.env server.js",
     "dev": "node --env-file=.env --watch server.js",
     "test:api": "pwsh ./test-api.ps1",
