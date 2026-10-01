@@ -597,4 +597,17 @@ export class SyncClient {
   }
 }
 
-export { AuthExpiredError, makeUuid };
+// Bills worth planning for: unpaid and due within `days` days of `today` (both 'YYYY-MM-DD'),
+// overdue ones included, most urgent first. Each gets daysLeft (negative = overdue). Pure, so
+// the UAT smoke test can check it with fixed dates.
+function billsDueSoon(bills, today, days = 5) {
+  const dayNumber = iso => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86400000;
+  const start = dayNumber(today);
+  return (bills || [])
+    .filter(bill => !bill.paid_at)
+    .map(bill => ({ ...bill, daysLeft: dayNumber(String(bill.due_date)) - start }))
+    .filter(bill => bill.daysLeft <= days)
+    .sort((a, b) => a.daysLeft - b.daysLeft);
+}
+
+export { AuthExpiredError, makeUuid, billsDueSoon };

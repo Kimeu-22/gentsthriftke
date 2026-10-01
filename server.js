@@ -613,13 +613,10 @@ app.get('/dashboard', { preHandler: [app.auth, app.ownerOnly] }, withErrors(asyn
                                     ORDER BY stock_value_cost DESC`);
     const debt   = await c.query(`SELECT * FROM v_debtors`);
     const bills  = await c.query(`SELECT * FROM bill WHERE paid_at IS NULL ORDER BY due_date`);
-    // Templates still charging (not stopped, or stopped with their last month still ahead).
+    // Only templates still repeating. A stopped one leaves this list at once (its last unpaid bill
+    // stays under unpaid_bills); its bills remain ordinary rows, counted by the reports.
     const recurring = await c.query(
-      `SELECT t.* FROM bill_template t
-        WHERE t.end_period IS NULL
-           OR t.end_period >= date_trunc('month', now() AT TIME ZONE
-                (SELECT timezone FROM shop WHERE id = current_shop()))::date
-        ORDER BY lower(t.name)`);
+      `SELECT t.* FROM bill_template t WHERE t.end_period IS NULL ORDER BY lower(t.name)`);
     const shrink = await c.query(`SELECT * FROM v_shrinkage LIMIT 20`);
     return {
       months: pnl.rows,

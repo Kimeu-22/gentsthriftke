@@ -311,12 +311,33 @@ if (rbId) {
 
   check('owner stops the recurring bill', (await call('POST', `/bill-templates/${rbId}/end`, { token: sbOwner })).status === 200);
   check('stopping it twice is refused (409)', (await call('POST', `/bill-templates/${rbId}/end`, { token: sbOwner })).status === 409);
+  // Changed deliberately: stopped templates used to stay listed with "last bill YYYY-MM". They now
+  // leave the list at once, and their bills live on only in the reports.
   const stopped = ((await call('GET', '/dashboard', { token: sbOwner })).json?.recurring_bills || []).find(t => t.id === rbId);
-  check('a stopped bill shows its last month and cannot be edited',
-    !!stopped?.end_period && (await call('PATCH', `/bill-templates/${rbId}`, { token: sbOwner, body: { name: 'x', amount: 1, due_day: 5 } })).status === 409);
+  check('a stopped bill leaves the recurring list and cannot be edited',
+    !stopped && (await call('PATCH', `/bill-templates/${rbId}`, { token: sbOwner, body: { name: 'x', amount: 1, due_day: 5 } })).status === 409);
+  const sbMonth = await call('GET', '/reports?granularity=month', { token: sbOwner });
+  check('the stopped bill\'s payment still counts in the month report',
+    sbMonth.status === 200 && Number(sbMonth.json?.profit?.bills_accrued) >= 2350, `bills_accrued ${sbMonth.json?.profit?.bills_accrued}`);
+  const reuse = await call('POST', '/bill-templates', { token: sbOwner, body: { name: `${rbName} 2`, amount: 2600, due_day: 12 } });
+  check('a new recurring bill can reuse a stopped bill\'s name', reuse.status === 200, `got ${reuse.status} ${reuse.text.slice(0, 100)}`);
+  if (reuse.json?.id) await call('POST', `/bill-templates/${reuse.json.id}/end`, { token: sbOwner });
 } else {
   check('recurring bill checks could not run: creating the template failed', false, `${rbMade.status} ${rbMade.text.slice(0, 80)}`);
 }
+
+// The folded Bills tile lists only bills due within 5 days (overdue included). The rule lives in
+// the served /sync.js; load that exact file and check it with fixed dates.
+const syncSrc = await call('GET', '/sync.js');
+const { billsDueSoon } = await import(`data:text/javascript,${encodeURIComponent(syncSrc.text)}`);
+const soonIds = billsDueSoon([
+  { id: 'over', due_date: '2026-09-28' }, { id: 'today', due_date: '2026-10-01' }, { id: 'in5', due_date: '2026-10-06' },
+  { id: 'in6', due_date: '2026-10-07' }, { id: 'paid', due_date: '2026-10-02', paid_at: '2026-09-30T08:00:00Z' },
+  { id: 'nextyear', due_date: '2027-01-02' },
+], '2026-10-01', 5).map(b => `${b.id}:${b.daysLeft}`).join(',');
+check('bills glance: overdue, today and day 5 shown, most urgent first', soonIds === 'over:-3,today:0,in5:5', soonIds);
+check('bills glance: day 6, paid and far-off bills left out', !/in6|paid|nextyear/.test(soonIds));
+check('bills glance: counts days across a month end', billsDueSoon([{ due_date: '2026-11-02' }], '2026-10-30', 5)[0]?.daysLeft === 3);
 
 check('owner sees the shift report with closed shifts', ((await call('GET', '/shifts', { token: owner })).json?.shifts || []).length >= 10);
 for (const g of ['day', 'week', 'month']) {
