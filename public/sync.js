@@ -571,8 +571,29 @@ export class SyncClient {
     });
   }
 
-  async markBillPaid(billId) {
-    return this.authRequest(`/bills/${billId}/paid`, { method: 'POST' });
+  // amount is optional: the real figure for a bill generated as an estimate (WiFi, KPLC).
+  async markBillPaid(billId, amount) {
+    return this.authRequest(`/bills/${billId}/paid`, amount == null
+      ? { method: 'POST' }
+      : { method: 'POST', body: JSON.stringify({ amount }) });
+  }
+
+  async createBillTemplate({ name, amount, amount_varies, due_day, every_n_months, start_month }) {
+    return this.authRequest('/bill-templates', {
+      method: 'POST',
+      body: JSON.stringify({ name, amount, amount_varies, due_day, every_n_months, start_month }),
+    });
+  }
+
+  async updateBillTemplate(templateId, { name, amount, amount_varies, due_day }) {
+    return this.authRequest(`/bill-templates/${templateId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name, amount, amount_varies, due_day }),
+    });
+  }
+
+  async endBillTemplate(templateId) {
+    return this.authRequest(`/bill-templates/${templateId}/end`, { method: 'POST' });
   }
 }
 

@@ -68,6 +68,11 @@ jobs:
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_discount.sql 2>&1 | tee discount.out
           if grep -q "FAIL" discount.out; then echo "discount tests failed"; exit 1; fi
 
+      - name: Recurring bills SQL tests (rolled back, fails on any FAIL line)
+        run: |
+          psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_recurring_bills.sql 2>&1 | tee recurring.out
+          if grep -q "FAIL" recurring.out; then echo "recurring bills tests failed"; exit 1; fi
+
       - name: Start server
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres

@@ -264,6 +264,60 @@ if (billsReady) {
 } else {
   check('bill payment checks could not run: creating the test bills failed', false, `overdue ${overdueBill.status} ${overdueBill.text.slice(0, 80)}; upcoming ${futureBill.status}`);
 }
+// Recurring bills (27_recurring_bills.sql): a template stamps out one ordinary bill per period,
+// lazily, whenever the owner opens the dashboard. Writes run in the sandbox shop.
+const demoDash = await call('GET', '/dashboard', { token: owner });
+const demoTemplates = demoDash.json?.recurring_bills || [];
+check('demo shop shows its recurring bills (rent, KPLC, levy)', demoTemplates.length >= 3, `${demoTemplates.length}`);
+const levy = demoTemplates.find(t => t.name === 'Market levy');
+check('opening the dashboard generated this month\'s market levy', !!levy && (demoDash.json?.unpaid_bills || []).some(b => b.template_id === levy.id));
+check('demo KPLC bill is shown as an estimate', (demoDash.json?.unpaid_bills || []).some(b => b.name === 'Electricity (KPLC)' && b.amount_estimated === true));
+
+const rbName = `Smoke WiFi ${tag}`;
+const rbMade = await call('POST', '/bill-templates', { token: sbOwner, body: { name: rbName, amount: 2000, amount_varies: true, due_day: 10, every_n_months: 1 } });
+const rbId = rbMade.json?.id;
+check('owner adds a recurring bill', rbMade.status === 200 && !!rbId, `got ${rbMade.status} ${rbMade.text.slice(0, 100)}`);
+if (rbId) {
+  const sbDash1 = await call('GET', '/dashboard', { token: sbOwner });
+  await call('GET', '/dashboard', { token: sbOwner });                     // open it again: must not double up
+  const sbDash2 = await call('GET', '/dashboard', { token: sbOwner });
+  const rbBills = (sbDash2.json?.unpaid_bills || []).filter(b => b.template_id === rbId);
+  check('it is listed under recurring bills', (sbDash1.json?.recurring_bills || []).some(t => t.id === rbId));
+  check('this month\'s bill exists, once, after opening the dashboard three times', rbBills.length === 1, `${rbBills.length}`);
+  check('a bill whose amount changes is generated as an estimate', rbBills[0]?.amount_estimated === true);
+  check('a second live recurring bill with the same name is refused (409)',
+    (await call('POST', '/bill-templates', { token: sbOwner, body: { name: rbName, amount: 1, due_day: 5 } })).status === 409);
+  check('a recurring bill cannot start in a past month (400)',
+    (await call('POST', '/bill-templates', { token: sbOwner, body: { name: `Past ${tag}`, amount: 1, due_day: 5, start_month: isoDay(-40).slice(0, 7) } })).status === 400);
+  check('due day 32 is refused (400)',
+    (await call('POST', '/bill-templates', { token: sbOwner, body: { name: `D32 ${tag}`, amount: 1, due_day: 32 } })).status === 400);
+  check('an attendant cannot add a recurring bill (403)',
+    (await call('POST', '/bill-templates', { token: sbAtt, body: { name: `Att ${tag}`, amount: 1, due_day: 5 } })).status === 403);
+  check('another shop\'s owner cannot stop it (409, not found)',
+    (await call('POST', `/bill-templates/${rbId}/end`, { token: owner })).status === 409);
+
+  const rbBill = rbBills[0]?.id;
+  check('paying with a nonsense amount is refused (400)',
+    (await call('POST', `/bills/${rbBill}/paid`, { token: sbOwner, body: { amount: 'lots' } })).status === 400);
+  const rbPaid = await call('POST', `/bills/${rbBill}/paid`, { token: sbOwner, body: { amount: 2350 } });
+  check('owner pays the estimate with the real amount', rbPaid.status === 200 && Number(rbPaid.json?.amount) === 2350, `got ${rbPaid.status} ${rbPaid.text.slice(0, 100)}`);
+
+  const rbEdit = await call('PATCH', `/bill-templates/${rbId}`, { token: sbOwner, body: { name: `${rbName} 2`, amount: 2500, amount_varies: false, due_day: 12 } });
+  check('owner edits the recurring bill', rbEdit.status === 200, `got ${rbEdit.status} ${rbEdit.text.slice(0, 100)}`);
+  const afterEdit = await call('GET', '/dashboard', { token: sbOwner });
+  const editedTpl = (afterEdit.json?.recurring_bills || []).find(t => t.id === rbId);
+  check('the edit shows on the template', editedTpl?.name === `${rbName} 2` && Number(editedTpl?.amount) === 2500 && editedTpl?.due_day === 12);
+  check('the bill already paid stays paid after the edit',!(afterEdit.json?.unpaid_bills || []).some(b => b.id === rbBill));
+
+  check('owner stops the recurring bill', (await call('POST', `/bill-templates/${rbId}/end`, { token: sbOwner })).status === 200);
+  check('stopping it twice is refused (409)', (await call('POST', `/bill-templates/${rbId}/end`, { token: sbOwner })).status === 409);
+  const stopped = ((await call('GET', '/dashboard', { token: sbOwner })).json?.recurring_bills || []).find(t => t.id === rbId);
+  check('a stopped bill shows its last month and cannot be edited',
+    !!stopped?.end_period && (await call('PATCH', `/bill-templates/${rbId}`, { token: sbOwner, body: { name: 'x', amount: 1, due_day: 5 } })).status === 409);
+} else {
+  check('recurring bill checks could not run: creating the template failed', false, `${rbMade.status} ${rbMade.text.slice(0, 80)}`);
+}
+
 check('owner sees the shift report with closed shifts', ((await call('GET', '/shifts', { token: owner })).json?.shifts || []).length >= 10);
 for (const g of ['day', 'week', 'month']) {
   const r = await call('GET', `/reports?granularity=${g}`, { token: owner });
