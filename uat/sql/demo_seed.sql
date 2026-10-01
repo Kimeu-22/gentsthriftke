@@ -274,14 +274,28 @@ BEGIN
     PERFORM sp_waive_debt(gen_random_uuid(), v_sale, v_owner, v_cash, 'Loyal customer, balance forgiven');
   END IF;
 
-  -- bills: last month settled, this month partly open (one overdue)
-  INSERT INTO bill (shop_id, period, name, amount, due_date, paid_at, paid_by) VALUES
-    (v_shop, date_trunc('month', v_today - 30)::date, 'Shop Rent',          25000, date_trunc('month', v_today - 30)::date + 4, now() - interval '28 days', v_owner),
-    (v_shop, date_trunc('month', v_today - 30)::date, 'Electricity (KPLC)',   800, date_trunc('month', v_today - 30)::date + 9, now() - interval '25 days', v_owner),
-    (v_shop, date_trunc('month', v_today - 30)::date, 'Market levy',          300, date_trunc('month', v_today - 30)::date + 4, now() - interval '28 days', v_owner),
-    (v_shop, date_trunc('month', v_today)::date,      'Shop Rent',          25000, date_trunc('month', v_today)::date + 34, NULL, NULL),
-    (v_shop, date_trunc('month', v_today)::date,      'Electricity (KPLC)',   800, v_today - 2,                                  NULL, NULL),
-    (v_shop, date_trunc('month', v_today)::date,      'WiFi / Internet',     1500, v_today + 5,                                  NULL, NULL)
+  -- recurring bills (27_recurring_bills.sql), started last month. Written directly because this
+  -- script has no owner session; the app itself only lets a template start this month or later.
+  -- KPLC changes every month, so its bills are estimates the owner confirms when paying. Market
+  -- levy has no bill for this month below: the first dashboard open generates it, live.
+  INSERT INTO bill_template (shop_id, name, amount, amount_varies, due_day, every_n_months, start_period, created_by) VALUES
+    (v_shop, 'Shop Rent',          25000, false,  5, 1, date_trunc('month', v_today - 30)::date, v_owner),
+    (v_shop, 'Electricity (KPLC)',   800, true,  10, 1, date_trunc('month', v_today - 30)::date, v_owner),
+    (v_shop, 'Market levy',          300, false,  5, 1, date_trunc('month', v_today - 30)::date, v_owner)
+  ON CONFLICT DO NOTHING;
+
+  -- bills: last month settled, this month partly open (one overdue); WiFi is a one-off
+  INSERT INTO bill (shop_id, period, name, amount, due_date, paid_at, paid_by, template_id, amount_estimated)
+  SELECT v_shop, b.period, b.name, b.amount, b.due_date, b.paid_at, b.paid_by,
+         (SELECT t.id FROM bill_template t WHERE t.shop_id = v_shop AND t.name = b.name), b.estimated
+    FROM (VALUES
+    (date_trunc('month', v_today - 30)::date, 'Shop Rent',          25000, date_trunc('month', v_today - 30)::date + 4, now() - interval '28 days', v_owner, false),
+    (date_trunc('month', v_today - 30)::date, 'Electricity (KPLC)',   800, date_trunc('month', v_today - 30)::date + 9, now() - interval '25 days', v_owner, false),
+    (date_trunc('month', v_today - 30)::date, 'Market levy',          300, date_trunc('month', v_today - 30)::date + 4, now() - interval '28 days', v_owner, false),
+    (date_trunc('month', v_today)::date,      'Shop Rent',          25000, date_trunc('month', v_today)::date + 34,     NULL::timestamptz, NULL::uuid, false),
+    (date_trunc('month', v_today)::date,      'Electricity (KPLC)',   800, v_today - 2,                                  NULL, NULL, true),
+    (date_trunc('month', v_today)::date,      'WiFi / Internet',     1500, v_today + 5,                                  NULL, NULL, false)
+    ) AS b(period, name, amount, due_date, paid_at, paid_by, estimated)
   ON CONFLICT DO NOTHING;
 
   -- one report day-pass waiting for the operator, so the approval page has something to show

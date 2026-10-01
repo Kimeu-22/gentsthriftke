@@ -387,6 +387,11 @@
     .bill-row .amt { font-weight: 750; font-variant-numeric: tabular-nums; }
     .bill-row .due { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
     .bill-row .due.overdue { color: var(--neg); font-weight: 700; }
+    .bill-row .pill { margin: 0 0 0 6px; vertical-align: middle; }
+    .bill-row .tpl-form { flex-basis: 100%; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); align-items: center; }
+    .bill-row .tpl-form .btn { grid-column: auto; }
+    label.check { display: flex; align-items: center; gap: var(--s2); font-size: 13.5px; color: var(--ink); }
+    label.check input { width: 18px; height: 18px; margin: 0; accent-color: var(--green); }
 
     /* ---------- day summary (Money tab) ---------- */
     a.btn { text-decoration: none; }
@@ -1469,16 +1474,37 @@
           ${dashboard.unpaid_bills?.length ? `<div class="rows">${dashboard.unpaid_bills.map(row => `
             <div class="bill-row">
               <div>
-                <div class="nm">${escapeHtml(row.name)}</div>
+                <div class="nm">${escapeHtml(row.name)}${row.template_id ? '<span class="pill">repeats</span>' : ''}${row.amount_estimated ? '<span class="pill low">estimate</span>' : ''}</div>
                 <div class="due ${row.due_date < today ? 'overdue' : ''}">Due ${escapeHtml(row.due_date)}${row.due_date < today ? ' · overdue' : ''}</div>
               </div>
-              <div class="row"><span class="amt">${money(row.amount)}</span><button class="btn ghost small" data-bill="${row.id}">Mark paid</button></div>
+              <div class="row"><span class="amt">${row.amount_estimated ? 'about ' : ''}${money(row.amount)}</span><button class="btn ghost small" data-bill="${row.id}" data-bill-name="${escapeHtml(row.name)}" data-bill-amount="${escapeHtml(String(row.amount))}" data-bill-estimated="${row.amount_estimated ? '1' : ''}">Mark paid</button></div>
             </div>`).join('')}</div>` : '<div class="empty">No unpaid bills.</div>'}
+
+          <h3 class="section-gap">Recurring bills</h3>
+          ${dashboard.recurring_bills?.length ? `<div class="rows">${dashboard.recurring_bills.map(t => `
+            <div class="bill-row">
+              <div>
+                <div class="nm">${escapeHtml(t.name)}</div>
+                <div class="due">${t.amount_varies ? 'About ' : ''}${escapeHtml(money(t.amount))} · ${escapeHtml(repeatLabel(t.every_n_months))} · due day ${t.due_day}${t.end_period ? ` · last bill ${escapeHtml(String(t.end_period).slice(0, 7))}` : ''}</div>
+              </div>
+              ${t.end_period ? '' : `<div class="row"><button type="button" class="linkbtn" data-tpl-edit="${t.id}">Edit</button><button type="button" class="linkbtn" data-tpl-stop="${t.id}" data-tpl-name="${escapeHtml(t.name)}">Stop</button></div>
+              <div class="pay-form tpl-form" data-tpl-form="${t.id}" hidden>
+                <input type="text" aria-label="Bill name" value="${escapeHtml(t.name)}">
+                <input type="text" inputmode="decimal" aria-label="Amount (KES)" value="${escapeHtml(String(t.amount))}">
+                <input type="text" inputmode="numeric" aria-label="Due day of the month" value="${t.due_day}">
+                <label class="check"><input type="checkbox" ${t.amount_varies ? 'checked' : ''}> Amount changes</label>
+                <button class="btn secondary" data-tpl-save="${t.id}">Save</button>
+              </div>`}
+            </div>`).join('')}</div>` : '<div class="empty">No recurring bills. Add one below and pick how often it repeats.</div>'}
         </section>
-        ${foldTile({ id: 'add-bill', eyebrow: 'Owner actions', title: 'Add a bill', glance: 'Rent, WiFi or any bill you need to pay', body: `<div class="form-grid">
+        ${foldTile({ id: 'add-bill', eyebrow: 'Owner actions', title: 'Add a bill', glance: 'Rent, WiFi or any bill you need to pay, once or every month', body: `<div class="form-grid">
           <label class="field"><span>Bill name</span><input id="new-bill-name" placeholder="e.g. Rent"></label>
           <label class="field"><span>Amount (KES)</span><input id="new-bill-amount" type="text" inputmode="decimal" placeholder="0"></label>
           <label class="field"><span>Due date</span><input id="new-bill-due" type="date"></label>
+          <label class="field"><span>Repeats</span><select id="new-bill-repeat">
+            <option value="">Just once</option><option value="1">Every month</option><option value="2">Every 2 months</option>
+            <option value="3">Every 3 months</option><option value="6">Every 6 months</option><option value="12">Every year</option></select></label>
+          <label class="check"><input id="new-bill-varies" type="checkbox"> Amount changes each time (you enter the real amount when you pay)</label>
           <button id="add-bill" class="btn">Add bill</button></div>` })}`;
         $('#view').querySelectorAll('[data-pay]').forEach(button => button.onclick = () => {
           const row = button.closest('[data-pay-form]');
@@ -1493,7 +1519,17 @@
           const [amountInput, reasonInput] = row.querySelectorAll('input');
           waiveDebt(button.dataset.waive, amountInput.value, reasonInput.value, Number(button.dataset.balance));
         });
-        $('#view').querySelectorAll('[data-bill]').forEach(button => button.onclick = () => payBill(button.dataset.bill));
+        $('#view').querySelectorAll('[data-bill]').forEach(button => button.onclick = () => payBill(button.dataset));
+        $('#view').querySelectorAll('[data-tpl-edit]').forEach(link => link.onclick = () => {
+          const form = $('#view').querySelector(`[data-tpl-form="${link.dataset.tplEdit}"]`);
+          form.hidden = !form.hidden;
+        });
+        $('#view').querySelectorAll('[data-tpl-save]').forEach(button => button.onclick = () => {
+          const form = button.closest('[data-tpl-form]');
+          const [nameInput, amountInput, dayInput, variesInput] = form.querySelectorAll('input');
+          saveBillTemplate(button.dataset.tplSave, nameInput.value, amountInput.value, dayInput.value, variesInput.checked);
+        });
+        $('#view').querySelectorAll('[data-tpl-stop]').forEach(link => link.onclick = () => stopBillTemplate(link.dataset.tplStop, link.dataset.tplName));
         $('#add-bill').onclick = addBill;
         renderDayCard();
       } catch (error) {
@@ -1928,17 +1964,62 @@
       const amount = Number(amountRaw);
       if (!Number.isFinite(amount) || amount < 0) return toast('Enter a valid amount.');
       if (!due_date) return toast('Pick a due date.');
+      const every = $('#new-bill-repeat').value;
       try {
-        await sync.createBill({ name, amount, due_date });
-        toast(`${name} added.`);
+        if (every) {
+          // A repeating bill: the due date gives the day of the month and the first month.
+          await sync.createBillTemplate({ name, amount, amount_varies: $('#new-bill-varies').checked,
+            due_day: Number(due_date.slice(8, 10)), every_n_months: Number(every), start_month: due_date.slice(0, 7) });
+          toast(`${name} added. It repeats ${repeatLabel(Number(every)).toLowerCase()}.`);
+        } else {
+          await sync.createBill({ name, amount, due_date });
+          toast(`${name} added.`);
+        }
         renderMoney();
       } catch (error) { toast(error.message); }
     }
 
-    async function payBill(billId) {
+    function repeatLabel(n) {
+      return ({ 1: 'Every month', 12: 'Every year' })[n] || `Every ${n} months`;
+    }
+
+    // Overdue or early makes no difference: any unpaid bill can be paid. A bill generated as an
+    // estimate (WiFi, KPLC) asks for the real amount first, pre-filled with the estimate.
+    async function payBill({ bill: billId, billName, billAmount, billEstimated }) {
+      let amount;
+      if (billEstimated) {
+        const answer = await askForText(`How much did you pay for ${billName}?`, billAmount, 'Amount paid (KES)');
+        if (answer === null) return;
+        amount = Number(answer);
+        if (answer === '' || !Number.isFinite(amount) || amount < 0) return toast('Enter a valid amount.');
+      }
       try {
-        await sync.markBillPaid(billId);
+        await sync.markBillPaid(billId, amount);
         toast('Bill marked paid.');
+        renderMoney();
+      } catch (error) { toast(error.message); }
+    }
+
+    async function saveBillTemplate(templateId, name, amountRaw, dueDayRaw, amountVaries) {
+      name = name.trim();
+      if (!name) return toast('Enter a bill name.');
+      const amount = Number(amountRaw.trim() || 0);
+      if (!Number.isFinite(amount) || amount < 0) return toast('Enter a valid amount.');
+      const dueDay = Number(dueDayRaw.trim());
+      if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) return toast('Pick a due day between 1 and 31.');
+      try {
+        await sync.updateBillTemplate(templateId, { name, amount, amount_varies: amountVaries, due_day: dueDay });
+        toast(`${name} updated. Paid bills are not changed.`);
+        renderMoney();
+      } catch (error) { toast(error.message); }
+    }
+
+    async function stopBillTemplate(templateId, name) {
+      const sure = await askYesNo(`Stop ${name} repeating? This month's bill stays and no new ones are made after it.`, 'Stop it', 'Keep it');
+      if (!sure) return;
+      try {
+        await sync.endBillTemplate(templateId);
+        toast(`${name} will not repeat any more.`);
         renderMoney();
       } catch (error) { toast(error.message); }
     }

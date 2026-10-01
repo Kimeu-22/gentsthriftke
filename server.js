@@ -600,6 +600,9 @@ app.get('/dashboard', { preHandler: [app.auth, app.ownerOnly] }, withErrors(asyn
     // A single connection can only run one query at a time; pg only warns
     // about it today (via Promise.all) rather than failing, but that's not
     // a guarantee. Run them one after another on this connection instead.
+    // Recurring bills (rent, WiFi ...) are stamped out lazily: there is no scheduler, so the
+    // owner opening this screen brings the shop up to date. Idempotent, so repeats are harmless.
+    await c.query(`SELECT sp_generate_recurring_bills()`);
     const pnl    = await c.query(`SELECT * FROM v_month_pnl LIMIT 13`);
     const stock  = await c.query(`SELECT COALESCE(SUM(stock_value_cost),0) cost,
                                           COALESCE(SUM(stock_value_retail),0) retail
@@ -610,6 +613,13 @@ app.get('/dashboard', { preHandler: [app.auth, app.ownerOnly] }, withErrors(asyn
                                     ORDER BY stock_value_cost DESC`);
     const debt   = await c.query(`SELECT * FROM v_debtors`);
     const bills  = await c.query(`SELECT * FROM bill WHERE paid_at IS NULL ORDER BY due_date`);
+    // Templates still charging (not stopped, or stopped with their last month still ahead).
+    const recurring = await c.query(
+      `SELECT t.* FROM bill_template t
+        WHERE t.end_period IS NULL
+           OR t.end_period >= date_trunc('month', now() AT TIME ZONE
+                (SELECT timezone FROM shop WHERE id = current_shop()))::date
+        ORDER BY lower(t.name)`);
     const shrink = await c.query(`SELECT * FROM v_shrinkage LIMIT 20`);
     return {
       months: pnl.rows,
@@ -618,6 +628,7 @@ app.get('/dashboard', { preHandler: [app.auth, app.ownerOnly] }, withErrors(asyn
       capital_stuck: slow.rows.reduce((t, r) => t + Number(r.stock_value_cost), 0),
       debtors: debt.rows,
       unpaid_bills: bills.rows,
+      recurring_bills: recurring.rows,
       shrinkage: shrink.rows,
     };
   });
@@ -958,13 +969,86 @@ app.post('/bills', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (
   });
 }, { '23505': 'That bill is already recorded for the month' }));
 
+// Optional body {amount}: the real amount paid. Needed for bills that change each month
+// (WiFi, electricity), which are generated as an estimate. No body = pay the amount shown.
 app.post('/bills/:id/paid', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  let amount = null;
+  if (req.body?.amount != null && req.body.amount !== '') {
+    amount = Number(req.body.amount);
+    if (!Number.isFinite(amount) || amount < 0) return reply.code(400).send({ error: 'Enter a valid amount' });
+  }
   return await asStaff(req.staff, async c => {
     const { rows } = await c.query(
-      `UPDATE bill SET paid_at = now(), paid_by = $2 WHERE id = $1 AND paid_at IS NULL
-       RETURNING id, name, amount`, [req.params.id, req.staff.id]);
+      `UPDATE bill SET paid_at = now(), paid_by = $2, amount = COALESCE($3::numeric, amount),
+                       amount_estimated = false
+        WHERE id = $1 AND paid_at IS NULL
+       RETURNING id, name, amount`, [req.params.id, req.staff.id, amount]);
     if (!rows.length) return reply.code(409).send({ error: 'Already marked paid' });
     return rows[0];
+  });
+}));
+
+/* -------------------------------------------------------------- recurring bills
+ * A template (27_recurring_bills.sql) that stamps out one ordinary bill per period.
+ * Writes go only through the owner-checked SQL functions; these routes just turn the
+ * body into plain arguments and give plain 400s before Postgres has to refuse anything. */
+
+// 'YYYY-MM' or 'YYYY-MM-DD' -> 'YYYY-MM-01'. Only the month matters (the day is ignored),
+// which also sidesteps JS rolling '2026-02-31' over into March.
+function monthStart(value) {
+  const m = /^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(String(value ?? '').trim());
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return null;
+  return `${m[1]}-${m[2]}-01`;
+}
+
+function readTemplateBody(body) {
+  const name = typeof body?.name === 'string' ? body.name.trim() : '';
+  if (!name) return { error: 'Enter a bill name' };
+  const amount = body?.amount == null || body.amount === '' ? 0 : Number(body.amount);
+  if (!Number.isFinite(amount) || amount < 0) return { error: 'Enter a valid amount' };
+  const dueDay = Number(body?.due_day);
+  if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) return { error: 'Pick a due day between 1 and 31' };
+  return { name, amount, varies: body?.amount_varies === true, dueDay };
+}
+
+const TEMPLATE_NAME_TAKEN = { '23505': 'Another bill already uses that name' };
+
+app.post('/bill-templates', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  const t = readTemplateBody(req.body);
+  if (t.error) return reply.code(400).send({ error: t.error });
+  const everyN = req.body?.every_n_months == null ? 1 : Number(req.body.every_n_months);
+  if (!Number.isInteger(everyN) || everyN < 1 || everyN > 12) return reply.code(400).send({ error: 'Repeat every 1 to 12 months' });
+  let start = null;
+  if (req.body?.start_month != null && req.body.start_month !== '') {
+    start = monthStart(req.body.start_month);
+    if (!start) return reply.code(400).send({ error: 'That month is not valid' });
+  }
+  return await asStaff(req.staff, async c => {
+    const { rows } = await c.query(`SELECT sp_create_bill_template($1,$2,$3,$4,$5,$6::date) AS id`,
+      [t.name, t.amount, t.varies, t.dueDay, everyN, start]);
+    return { id: rows[0].id };
+  });
+}, TEMPLATE_NAME_TAKEN));
+
+app.patch('/bill-templates/:id', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  const t = readTemplateBody(req.body);
+  if (t.error) return reply.code(400).send({ error: t.error });
+  return await asStaff(req.staff, async c => {
+    await c.query(`SELECT sp_update_bill_template($1,$2,$3,$4,$5)`, [req.params.id, t.name, t.amount, t.varies, t.dueDay]);
+    return { updated: true };
+  });
+}, TEMPLATE_NAME_TAKEN));
+
+// Optional body {last_month}: the last month to charge. Default: this month's bill is the last.
+app.post('/bill-templates/:id/end', { preHandler: [app.auth, app.ownerOnly] }, withErrors(async (req, reply) => {
+  let last = null;
+  if (req.body?.last_month != null && req.body.last_month !== '') {
+    last = monthStart(req.body.last_month);
+    if (!last) return reply.code(400).send({ error: 'That month is not valid' });
+  }
+  return await asStaff(req.staff, async c => {
+    await c.query(`SELECT sp_end_bill_template($1,$2::date)`, [req.params.id, last]);
+    return { ended: true };
   });
 }));
 
