@@ -831,16 +831,21 @@
       });
     }
 
-    function askForText(message, defaultValue = '', label = 'Answer') {
+    // keypad: 'text' (default), 'tel', 'numeric' or 'decimal'. The shared input is
+    // inputmode="decimal", so without this a phone shows digits only for free text.
+    function askForText(message, defaultValue = '', label = 'Answer', keypad = 'text') {
       return new Promise(resolve => {
         const modal = $('#prompt-modal');
         const form = $('#prompt-form');
         const input = $('#prompt-input');
         const originalType = input.type;
+        const originalMode = input.inputMode;
         input.type = 'text';
+        input.inputMode = keypad;
         const finish = value => {
           closeModal(modal);
           input.type = originalType;
+          input.inputMode = originalMode;
           document.removeEventListener('keydown', onKeyDown);
           resolve(value);
         };
@@ -2018,7 +2023,7 @@
     async function payBill({ bill: billId, billName, billAmount, billEstimated }) {
       let amount;
       if (billEstimated) {
-        const answer = await askForText(`How much did you pay for ${billName}?`, billAmount, 'Amount paid (KES)');
+        const answer = await askForText(`How much did you pay for ${billName}?`, billAmount, 'Amount paid (KES)', 'decimal');
         if (answer === null) return;
         amount = Number(answer);
         if (answer === '' || !Number.isFinite(amount) || amount < 0) return toast('Enter a valid amount.');
@@ -2493,7 +2498,7 @@
       const name = await askForText('Update this attendant’s details.', currentName, 'Attendant name');
       if (name === null) return;
       if (!name) return toast('Name cannot be blank.');
-      const phone = await askForText('They will use this number to sign in.', currentPhone, 'Attendant phone number');
+      const phone = await askForText('They will use this number to sign in.', currentPhone, 'Attendant phone number', 'tel');
       if (phone === null) return;
       if (!/^\+?[0-9]{9,15}$/.test(phone)) return toast('Enter a valid phone number.');
       try {
@@ -2515,7 +2520,7 @@
     }
 
     async function resetAttendantPin(staffId) {
-      const pin = await askForText('Give this attendant a new starting PIN.', '', 'New PIN (4 to 6 digits)');
+      const pin = await askForText('Give this attendant a new starting PIN.', '', 'New PIN (4 to 6 digits)', 'numeric');
       if (pin === null) return;
       if (!/^[0-9]{4,6}$/.test(pin)) return toast('PIN must be 4 to 6 digits.');
       try { await sync.resetStaffPin(staffId, pin); toast('PIN reset. Tell the attendant their new PIN.'); }
@@ -2532,10 +2537,10 @@
       const name = await askForText('Update your own details.', staff.name || '', 'Your name');
       if (name === null) return;
       if (!name) return toast('Name cannot be blank.');
-      const phone = await askForText('You will use this number to sign in.', staff.phone || '', 'Your phone number');
+      const phone = await askForText('You will use this number to sign in.', staff.phone || '', 'Your phone number', 'tel');
       if (phone === null) return;
       if (!/^\+?[0-9]{9,15}$/.test(phone)) return toast('Enter a valid phone number.');
-      const currentPin = await askForText('Confirm this change with your PIN.', '', 'Current PIN');
+      const currentPin = await askForText('Confirm this change with your PIN.', '', 'Current PIN', 'numeric');
       if (currentPin === null) return;
       try {
         await sync.updateOwnProfile({ name, phone, currentPin });
