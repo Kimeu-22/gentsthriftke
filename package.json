@@ -10,6 +10,7 @@
     "db:test": "psql \"$DATABASE_URL\" -f 99_test.sql",
     "db:test:migrations": "psql \"$DATABASE_URL\" -f 99_test_migrations.sql",
     "db:test:catalogue-ref": "psql \"$DATABASE_URL\" -f 99_test_catalogue_reference.sql",
+    "db:test:options": "psql \"$DATABASE_URL\" -f 99_test_options.sql",
     "db:test:dayclose": "psql \"$DATABASE_URL\" -f 99_test_dayclose.sql",
     "db:test:reports": "psql \"$DATABASE_URL\" -f 99_test_reports.sql",
     "db:test:logo": "psql \"$DATABASE_URL\" -f 99_test_logo.sql",
