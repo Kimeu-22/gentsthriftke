@@ -9,6 +9,17 @@
 
 BEGIN;
 
+-- 33_ adds temporary rules that give every new product a variant and a category. This suite tests
+-- its own tables on their own, so it switches those rules off inside this transaction. The ROLLBACK
+-- at the end switches them back on. 99_test_backfill_catalogue.sql tests the rules themselves.
+DO $$ DECLARE t text; BEGIN
+  FOREACH t IN ARRAY ARRAY['product_default_variant', 'product_needs_variant', 'product_link_category'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.product'::regclass AND tgname = t) THEN
+      EXECUTE format('ALTER TABLE public.product DISABLE TRIGGER %I', t);
+    END IF;
+  END LOOP;
+END $$;
+
 CREATE OR REPLACE FUNCTION pg_temp.ok(label text, passed boolean)
 RETURNS text LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE WHEN COALESCE(passed, false) THEN 'PASS  ' ELSE 'FAIL  ' END || label;
