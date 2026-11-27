@@ -67,6 +67,11 @@ jobs:
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_variants.sql 2>&1 | tee variants.out
           if grep -q "FAIL" variants.out; then echo "variant tests failed"; exit 1; fi
 
+      - name: Existing products get variants and categories SQL tests (rolled back, fails on any FAIL line)
+        run: |
+          psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_backfill_catalogue.sql 2>&1 | tee backfill.out
+          if grep -q "FAIL" backfill.out; then echo "catalogue backfill tests failed"; exit 1; fi
+
       - name: Day-close SQL tests (rolled back, fails on any FAIL line)
         run: |
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_dayclose.sql 2>&1 | tee dayclose.out
@@ -129,7 +134,7 @@ jobs:
         run: pwsh ./test-api.ps1 -Api 'http://127.0.0.1:3000'
 
       # Needs two connections and saves probe rows, so it runs last, after everything that reads the data.
-      - name: Two saves at the same moment cannot create the same variant
+      - name: Two saves at the same moment (variants and new categories)
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
         run: node 99_test_variants_overlap.mjs

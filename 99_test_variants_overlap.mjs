@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /* ---------------------------------------------------------------------------
- * Two saves at the same moment must not create the same variant twice (32_variants.sql).
- * This needs two connections, so a single psql script cannot test it.
+ * Two saves at the same moment: they must not create the same variant twice (32_variants.sql),
+ * and two new products with the same new category must both succeed and share it
+ * (33_backfill_catalogue.sql). This needs two connections, so a psql script cannot test it.
  *
  *   DATABASE_URL=postgres://...@127.0.0.1:5432/postgres node 99_test_variants_overlap.mjs
  *
@@ -38,10 +39,17 @@ try {
   await admin.query('SELECT fn_seed_standard_options($1)', [shop]);
   const size = (await one(admin, `SELECT id FROM option_type WHERE shop_id = $1 AND name = 'Size (letters)'`, [shop])).id;
   const large = (await one(admin, `SELECT id FROM option_value WHERE option_type_id = $1 AND label = 'L'`, [size])).id;
+  const small = (await one(admin, `SELECT id FROM option_value WHERE option_type_id = $1 AND label = 'S'`, [size])).id;
 
+  // A product that sells by size, saved in one transaction. Once 33_ is applied, a new product is
+  // given a variant automatically; it gets size S here so the product stays complete.
   const product = async (name) => {
+    await admin.query('BEGIN');
     const id = (await one(admin, `INSERT INTO product (shop_id, name, category, sell_price) VALUES ($1, $2, 'Probe', 100) RETURNING id`, [shop, name])).id;
     await admin.query(`INSERT INTO product_option (shop_id, product_id, option_type_id, kind) VALUES ($1, $2, $3, 'size')`, [shop, id, size]);
+    await admin.query(`INSERT INTO variant_option_value (shop_id, variant_id, product_id, option_type_id, option_value_id)
+                       SELECT shop_id, id, product_id, $2, $3 FROM variant WHERE product_id = $1`, [id, size, small]);
+    await admin.query('COMMIT');
     return id;
   };
   // the way the app works: one transaction, acting as the shop owner
@@ -90,6 +98,35 @@ try {
     }
     check(`${rounds} pairs saved at the same moment: never two`, doubled === 0, `(two in ${doubled})`);
     check(`${rounds} pairs saved at the same moment: one always succeeds`, neither === 0, `(none in ${neither})`);
+  }
+
+  // 3. two new products with the same category that does not exist yet (needs 33_)
+  const linksCategories = (await one(admin,
+    `SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.product'::regclass AND tgname = 'product_link_category') AS y`)).y;
+  if (linksCategories) {
+    const addProduct = (c, name) => c.query(`INSERT INTO product (name, category, sell_price) VALUES ($1, 'Raincoats', 100)`, [name]);
+    for (const c of [first, second]) {
+      await c.query('BEGIN');
+      await c.query(`SELECT set_config('app.staff_id', $1, true)`, [owner]);
+      await c.query('SET LOCAL ROLE gt_owner');
+    }
+    await addProduct(first, 'Raincoat one');                 // creates the category, not committed yet
+    let finished = false;
+    const saving = addProduct(second, 'Raincoat two')
+      .then(() => 'saved', (e) => e.code).finally(() => { finished = true; });
+    await new Promise((r) => setTimeout(r, 700));
+    check('a second product in the same new category waits for the first', !finished);
+    await first.query('COMMIT');
+    const result = await saving;
+    check('and is then saved, not refused', result === 'saved', `(got ${result})`);
+    await second.query(result === 'saved' ? 'COMMIT' : 'ROLLBACK');
+    const got = await one(admin,
+      `SELECT (SELECT count(*) FROM category WHERE shop_id = $1 AND lower(name) = 'raincoats')::int AS categories,
+              (SELECT count(DISTINCT category_id) FROM product WHERE shop_id = $1 AND category = 'Raincoats')::int AS used,
+              (SELECT count(*) FROM product WHERE shop_id = $1 AND category = 'Raincoats' AND category_id IS NOT NULL)::int AS linked`, [shop]);
+    check('both share the one category', got.categories === 1 && got.used === 1 && got.linked === 2, `(${JSON.stringify(got)})`);
+  } else {
+    console.log('SKIP  shared new category (33_ is not applied)');
   }
 } catch (e) {
   check('the overlap test ran to the end', false, `(${e.code || ''} ${e.message})`);
