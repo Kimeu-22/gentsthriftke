@@ -9,6 +9,7 @@
     "db:reset": "node migrate.mjs --reset",
     "db:test": "psql \"$DATABASE_URL\" -f 99_test.sql",
     "db:test:migrations": "psql \"$DATABASE_URL\" -f 99_test_migrations.sql",
+    "db:test:login-role": "psql \"$DATABASE_URL\" -f 99_test_login_role.sql",
     "db:test:catalogue-ref": "psql \"$DATABASE_URL\" -f 99_test_catalogue_reference.sql",
     "db:test:options": "psql \"$DATABASE_URL\" -f 99_test_options.sql",
     "db:test:variants": "psql \"$DATABASE_URL\" -f 99_test_variants.sql",

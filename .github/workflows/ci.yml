@@ -11,7 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:15
+        # Same major version as production. Some faults only show from PostgreSQL 16
+        # (see 34_login_role_no_inherit.sql).
+        image: postgres:18
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -51,6 +53,11 @@ jobs:
         run: |
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_migrations.sql 2>&1 | tee migrations.out
           if grep -q "FAIL" migrations.out; then echo "migration history tests failed"; exit 1; fi
+
+      - name: App login role SQL tests (rolled back, fails on any FAIL line)
+        run: |
+          psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_login_role.sql 2>&1 | tee loginrole.out
+          if grep -q "FAIL" loginrole.out; then echo "app login role tests failed"; exit 1; fi
 
       - name: Brands, categories and collections SQL tests (rolled back, fails on any FAIL line)
         run: |
@@ -147,7 +154,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:15
+        image: postgres:18
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
