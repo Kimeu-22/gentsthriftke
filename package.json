@@ -8,6 +8,7 @@
     "db:setup": "node migrate.mjs",
     "db:reset": "node migrate.mjs --reset",
     "db:test": "psql \"$DATABASE_URL\" -f 99_test.sql",
+    "db:test:migrations": "psql \"$DATABASE_URL\" -f 99_test_migrations.sql",
     "db:test:dayclose": "psql \"$DATABASE_URL\" -f 99_test_dayclose.sql",
     "db:test:reports": "psql \"$DATABASE_URL\" -f 99_test_reports.sql",
     "db:test:logo": "psql \"$DATABASE_URL\" -f 99_test_logo.sql",

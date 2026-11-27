@@ -32,6 +32,18 @@ pwsh scripts/install-dev-cert.ps1 -PfxPath certs/server.pfx -PfxPass devpass
 node migrate.mjs --reset
 ```
 
+Without `--reset`, only the files this database has not had are applied. The table `schema_migrations` records them, and an ordinary run leaves the `gt_app` password as it is.
+
+**A database that existed before `29_schema_migrations.sql`** has no history, so the runner refuses it. Record its history once:
+
+```powershell
+psql "$env:ADMIN_DATABASE_URL" -f check_migrations.sql   # read-only: every row up to your last file must be t
+node migrate.mjs --baseline-through=28                   # records files up to 28, runs none of them
+node migrate.mjs                                         # applies 29 and anything newer
+```
+
+Use the number of the last file the check shows as present. The baseline is refused if the database does not match it. To undo a migration, see the matching file in `rollback/`.
+
 5) Start the server
 
 ```powershell
