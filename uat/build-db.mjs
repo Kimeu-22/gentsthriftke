@@ -156,6 +156,12 @@ await c2.connect();
 try {
   say('re-granting the UAT marker to the new gt_app role');
   await c2.query(await readFile(join(here, 'sql', 'uat_marker.sql'), 'utf8'));
+  // Record the files left out on purpose as handled. Without this, a later `migrate.mjs`
+  // run against UAT would see them as never applied.
+  await c2.query(
+    `INSERT INTO public.schema_migrations (filename, note)
+     SELECT unnest($1::text[]), 'left out of UAT on purpose'
+     ON CONFLICT (filename) DO NOTHING`, [[...SKIP]]);
   if (SEED) {
     say('applying uat/sql/demo_seed.sql');
     await c2.query(await readFile(join(here, 'sql', 'demo_seed.sql'), 'utf8'));

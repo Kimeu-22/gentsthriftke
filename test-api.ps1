@@ -354,12 +354,14 @@ function Test-SaleDate {
     else { Write-Host "FAIL  $Label`: $($result.Body)"; $script:fail++ }
 }
 $ninetyDaysAgo = (Get-Date).ToUniversalTime().AddDays(-90).ToString('o')
+# This one is accepted, so it stays in the database. A fixed date keeps it out of every period the report checks below read.
+$longAgo = '2025-01-15T09:00:00Z'
 $sevenDaysAhead = (Get-Date).ToUniversalTime().AddDays(7).ToString('o')
 $oneHourAgo = (Get-Date).ToUniversalTime().AddHours(-1).ToString('o')
 Test-SaleDate -Label 'an attendant backdating a sale 90 days is refused' -Token $attToken -OccurredAt $ninetyDaysAgo -ExpectOk $false
 Test-SaleDate -Label 'an attendant forward-dating a sale 7 days is refused' -Token $attToken -OccurredAt $sevenDaysAhead -ExpectOk $false
 Test-SaleDate -Label 'an attendant recording a sale from an hour ago still succeeds' -Token $attToken -OccurredAt $oneHourAgo -ExpectOk $true
-Test-SaleDate -Label 'an owner backdating a sale 90 days still succeeds (owners are never date-bounded)' -Token $ownerToken -OccurredAt $ninetyDaysAgo -ExpectOk $true
+Test-SaleDate -Label 'an owner backdating a sale far into the past still succeeds (owners are never date-bounded)' -Token $ownerToken -OccurredAt $longAgo -ExpectOk $true
 
 Write-Host ''
 Write-Host '=== overselling from a stale offline phone ==='
