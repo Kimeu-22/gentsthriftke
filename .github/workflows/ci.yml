@@ -52,6 +52,11 @@ jobs:
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_migrations.sql 2>&1 | tee migrations.out
           if grep -q "FAIL" migrations.out; then echo "migration history tests failed"; exit 1; fi
 
+      - name: Brands, categories and collections SQL tests (rolled back, fails on any FAIL line)
+        run: |
+          psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_catalogue_reference.sql 2>&1 | tee catalogueref.out
+          if grep -q "FAIL" catalogueref.out; then echo "catalogue reference tests failed"; exit 1; fi
+
       - name: Day-close SQL tests (rolled back, fails on any FAIL line)
         run: |
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_dayclose.sql 2>&1 | tee dayclose.out
