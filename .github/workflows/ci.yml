@@ -62,6 +62,11 @@ jobs:
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_options.sql 2>&1 | tee options.out
           if grep -q "FAIL" options.out; then echo "product options tests failed"; exit 1; fi
 
+      - name: Variant SQL tests (rolled back, fails on any FAIL line)
+        run: |
+          psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_variants.sql 2>&1 | tee variants.out
+          if grep -q "FAIL" variants.out; then echo "variant tests failed"; exit 1; fi
+
       - name: Day-close SQL tests (rolled back, fails on any FAIL line)
         run: |
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_dayclose.sql 2>&1 | tee dayclose.out
@@ -122,6 +127,12 @@ jobs:
           ADMIN_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
           PGSSL: ''
         run: pwsh ./test-api.ps1 -Api 'http://127.0.0.1:3000'
+
+      # Needs two connections and saves probe rows, so it runs last, after everything that reads the data.
+      - name: Two saves at the same moment cannot create the same variant
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        run: node 99_test_variants_overlap.mjs
 
   # The UAT / demo build, on its own throwaway database server (UAT must never share
   # a server with anything else: Postgres roles are server-wide). Proves the demo
