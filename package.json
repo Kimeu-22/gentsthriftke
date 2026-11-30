@@ -18,6 +18,7 @@
     "db:test:locations": "psql \"$DATABASE_URL\" -f 99_test_locations.sql",
     "db:test:backfill-locations": "psql \"$DATABASE_URL\" -f 99_test_backfill_locations.sql",
     "db:test:stock-reasons": "psql \"$DATABASE_URL\" -f 99_test_stock_reasons.sql",
+    "db:test:sale-line-snapshot": "psql \"$DATABASE_URL\" -f 99_test_sale_line_snapshot.sql",
     "db:test:dayclose": "psql \"$DATABASE_URL\" -f 99_test_dayclose.sql",
     "db:test:reports": "psql \"$DATABASE_URL\" -f 99_test_reports.sql",
     "db:test:logo": "psql \"$DATABASE_URL\" -f 99_test_logo.sql",
