@@ -89,6 +89,11 @@ jobs:
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_backfill_locations.sql 2>&1 | tee backfilllocations.out
           if grep -q "FAIL" backfilllocations.out; then echo "branch backfill tests failed"; exit 1; fi
 
+      - name: Stock movement reason SQL tests (rolled back, fails on any FAIL line)
+        run: |
+          psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_stock_reasons.sql 2>&1 | tee stockreasons.out
+          if grep -q "FAIL" stockreasons.out; then echo "stock movement reason tests failed"; exit 1; fi
+
       - name: Day-close SQL tests (rolled back, fails on any FAIL line)
         run: |
           psql "postgres://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -f 99_test_dayclose.sql 2>&1 | tee dayclose.out
