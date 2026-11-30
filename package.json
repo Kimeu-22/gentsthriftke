@@ -16,6 +16,7 @@
     "db:test:variants-overlap": "node 99_test_variants_overlap.mjs",
     "db:test:backfill": "psql \"$DATABASE_URL\" -f 99_test_backfill_catalogue.sql",
     "db:test:locations": "psql \"$DATABASE_URL\" -f 99_test_locations.sql",
+    "db:test:backfill-locations": "psql \"$DATABASE_URL\" -f 99_test_backfill_locations.sql",
     "db:test:dayclose": "psql \"$DATABASE_URL\" -f 99_test_dayclose.sql",
     "db:test:reports": "psql \"$DATABASE_URL\" -f 99_test_reports.sql",
     "db:test:logo": "psql \"$DATABASE_URL\" -f 99_test_logo.sql",
