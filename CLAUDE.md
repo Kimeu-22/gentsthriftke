@@ -43,7 +43,9 @@ Feature branch off `main` → push → open PR → wait for CI (`.github/workflo
 
 **Branches** (`35_locations.sql`): a shop is the paying tenant; a `location` is a place inside it. Every shop always has one open default branch. The app does not send a branch or a variant yet, so `fill_location` and `fill_variant` triggers supply them: stock moved by a sale or its void goes to the sale's branch; anything else to the person's home branch if it is open, else the default. A product with more than one variant must name it (a void copies it from the sale line). Code that picks a branch itself must follow the same rules, and a closed home branch must fall back to the default rather than refuse the sale.
 
-**Migrations that alter busy tables** (`staff`, `sale`, `sale_line`, `shift`, `stock_movement` and so on) must take all their table locks first, with the short-wait retry block at the top of `35_locations.sql`. Locking them one statement at a time deadlocked with sales in progress in local testing.
+**Migrations that alter busy tables** (`staff`, `sale`, `sale_line`, `shift`, `stock_movement` and so on) must take all their table locks first, with the short-wait retry block at the top of `35_locations.sql`. Locking them one statement at a time deadlocked with sales in progress in local testing. A migration that only updates existing rows still needs the block, in `EXCLUSIVE` mode (see `36_backfill_variant_location.sql`): that still allows reads but stops the app locking rows, and without it a void halfway through deadlocked the update.
+
+**Since `36_backfill_variant_location.sql`** every sale, shift, cash-out and stock movement has a branch, and every sale line, stock movement and write-off request has a variant. Keep it that way; `99_test_backfill_locations.sql` checks it.
 
 **Data model**: append-only ledger (`stock_movement`) rather than a mutable `on_hand` counter; sales are immutable once recorded and can only be reversed via `sp_void_sale`, never edited or deleted; costing is weighted-average via `fn_avg_cost`. Shift cash reconciliation shows variance to owners only, never to the attendant who closed the shift.
 
